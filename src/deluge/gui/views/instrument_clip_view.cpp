@@ -160,6 +160,8 @@ void InstrumentClipView::openedInBackground() {
 void InstrumentClipView::focusRegained() {
 	clearNoteRange();
 	rangePads.fill(-1);
+	reversePads.fill(-1);
+	reverseGestureConsumed = false;
 	ClipView::focusRegained();
 
 	auditioningSilently = false; // Necessary?
@@ -274,6 +276,29 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 			selectionLearnTapPending = false;
 		}
 
+		if (b == BACK && ((reverseButtonArmed && reversePads[0] >= 0) || reverseGestureConsumed)
+		    && Buttons::isButtonPressed(X_ENC)) {
+			return ActionResult::DEALT_WITH;
+		}
+		if (b == X_ENC && on) {
+			reverseButtonArmed = !selectionActive && rangeAnchor < 0 && reversePads[0] < 0 && reversePads[1] < 0
+			                     && isNoUIModeActive() && !Buttons::isShiftButtonPressed()
+			                     && !Buttons::isButtonPressed(Y_ENC) && !Buttons::isButtonPressed(LEARN);
+			reverseGestureConsumed = false;
+		}
+		if (b == X_ENC && !on) {
+			if (reverseButtonArmed && !reverseGestureConsumed && reversePads[0] >= 0) {
+				if (inCardRoutine || sdRoutineLock) {
+					return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+				}
+				dispatchDeferredReversePad(false);
+			}
+			cancelReverseGesture();
+			reverseGestureConsumed = false;
+		}
+		else if (on && b != X_ENC && reverseButtonArmed) {
+			cancelReverseGesture();
+		}
 		if (b == BACK && on && (selectionActive || rangeAnchor >= 0) && !Buttons::isButtonPressed(X_ENC)) {
 			if (inCardRoutine || sdRoutineLock) {
 				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
@@ -2044,6 +2069,9 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
 	}
 	validateNoteRangeViewport();
 	if (velocity) {
+		if (x >= kDisplayWidth && reverseButtonArmed) {
+			cancelReverseGesture();
+		}
 		if (x >= kDisplayWidth && getCurrentUI() == this) {
 			confirmSelectionEdit();
 		}
@@ -2071,6 +2099,51 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
 		}
 
 		int32_t pad = y * kDisplayWidth + x;
+		if (!velocity && (reversePads[0] == pad || reversePads[1] == pad)) {
+			if (reverseButtonArmed && !reverseGestureConsumed && reversePads[0] == pad) {
+				dispatchDeferredReversePad(true);
+			}
+			else {
+				for (auto& held : reversePads) {
+					if (held == pad) {
+						held = -1;
+					}
+				}
+			}
+			return ActionResult::DEALT_WITH;
+		}
+		if (velocity && getCurrentUI() == this && reverseButtonArmed
+		    && isUIModeActiveExclusively(UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON)) {
+			int32_t length = getCurrentInstrumentClip()->getMaxLength();
+			exitedShortcutOverview = true;
+			if (reverseGestureConsumed) {
+				return ActionResult::DEALT_WITH;
+			}
+			if (isSquareDefined(x) && getPosFromSquare(x) < length) {
+				if (reversePads[0] < 0 && reversePads[1] < 0) {
+					reversePads[0] = pad;
+					reverseFirstVelocity = velocity;
+					reverseFirstPressTime = AudioEngine::audioSampleTimer;
+					setRangeViewport();
+				}
+				else if (reversePads[0] >= 0 && reversePads[0] % kDisplayWidth != x) {
+					reversePads[1] = pad;
+					int32_t first = reversePads[0] % kDisplayWidth;
+					reverseStart = getPosFromSquare(std::min(first, x));
+					reverseEnd = std::min(length, getPosFromSquare(std::max(first, x) + 1));
+					reverseGestureConsumed = true;
+					if (reverseNoteRange()) {
+						display->displayPopup(display->haveOLED() ? "Range reversed" : "REV");
+					}
+					else {
+						reverseStart = -1;
+						reverseEnd = -1;
+					}
+				}
+				uiNeedsRendering(this);
+			}
+			return ActionResult::DEALT_WITH;
+		}
 		if (!velocity && (rangePads[0] == pad || rangePads[1] == pad)) {
 			if (rangeAnchor >= 0) {
 				applySelectionGesture();
@@ -6613,6 +6686,7 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
 	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
 
 	validateNoteRangeViewport();
+	cancelReverseGesture();
 	if (selectionEncoderHeld && (rangePads[0] >= 0 || rangePads[1] >= 0)
 	    && !Buttons::isButtonPressed(hid::button::X_ENC)) {
 		return ActionResult::DEALT_WITH;
@@ -7389,6 +7463,7 @@ void InstrumentClipView::confirmSelectionEdit() {
 
 void InstrumentClipView::clearNoteRange() {
 	selectionLearnTapPending = false;
+	cancelReverseGesture();
 	bool restoreDisplay = (selectionActive || rangeAnchor >= 0) && getCurrentUI() == this;
 	if (selectionActive || rangeAnchor >= 0) {
 		uiNeedsRendering(this);
@@ -7566,12 +7641,13 @@ void InstrumentClipView::renderOLED(deluge::hid::display::oled_canvas::Canvas& c
 }
 
 void InstrumentClipView::validateNoteRangeViewport() {
-	if (!selectionActive && rangeAnchor < 0) {
+	if (!selectionActive && rangeAnchor < 0 && reverseStart < 0 && !(reverseButtonArmed && reversePads[0] >= 0)) {
 		return;
 	}
 	if (rangeScroll != currentSong->xScroll[NAVIGATION_CLIP] || rangeZoom != currentSong->xZoom[NAVIGATION_CLIP]
 	    || rangeYScroll != getCurrentInstrumentClip()->yScroll) {
 		rangeAnchor = -1;
+		cancelReverseGesture();
 		setRangeViewport();
 		if (selectionActive) {
 			showSelectionCount();
@@ -7580,6 +7656,212 @@ void InstrumentClipView::validateNoteRangeViewport() {
 			renderUIsForOled();
 		}
 	}
+}
+
+void InstrumentClipView::cancelReverseGesture() {
+	if (reverseButtonArmed && (reversePads[0] >= 0 || reverseEnd >= 0)) {
+		reverseGestureConsumed = true;
+		uiNeedsRendering(this);
+	}
+	reverseButtonArmed = false;
+	reverseStart = -1;
+	reverseEnd = -1;
+}
+
+void InstrumentClipView::dispatchDeferredReversePad(bool releasePad) {
+	int32_t pad = reversePads[0];
+	reversePads[0] = -1;
+	reverseButtonArmed = false;
+	int32_t x = pad % kDisplayWidth;
+	int32_t y = pad / kDisplayWidth;
+	// Replay before the horizontal button release exits the legacy held mode.
+	padAction(x, y, reverseFirstVelocity);
+	if (numEditPadPresses) {
+		timeFirstEditPadPress = reverseFirstPressTime;
+		timeLastEditPadPress = reverseFirstPressTime;
+	}
+	if (releasePad) {
+		padAction(x, y, 0);
+	}
+	uiNeedsRendering(this);
+}
+
+// Reverse the values heard on the ticks in [start, end). A stepped node's
+// value belongs to the segment after it, so its reversed transition uses
+// the value immediately before the original node.
+static bool reverseRangeExpression(Action* action, ModelStackWithAutoParam* stack, int32_t start, int32_t end) {
+	AutoParam& param = *stack->autoParam;
+	auto* nodes = param.nodes.get();
+	if (!nodes || !nodes->getNumElements()) {
+		return true;
+	}
+	int32_t first = nodes->search(start, GREATER_OR_EQUAL);
+	int32_t last = nodes->search(end, GREATER_OR_EQUAL);
+	int32_t count = nodes->getNumElements();
+	int32_t loopLength = stack->getLoopLength();
+	auto oldNode = [nodes, count](int32_t index) {
+		return static_cast<ParamNode*>(nodes->getElementAddress(index == count ? 0 : index));
+	};
+	auto valueAt = [&](int32_t tick) { return param.getValueAtPos(tick, stack); };
+
+	LazyParamNodeVector replacement;
+	if (!replacement.cloneFrom(&param.nodes)) {
+		return false;
+	}
+	if (first < last) {
+		replacement.deleteAtIndex(first, last - first);
+	}
+	auto write = [&](int32_t position, int32_t value, bool interpolated) {
+		int32_t index = replacement.searchExact(position);
+		if (index < 0) {
+			index = replacement.insertAtKey(position);
+			if (index < 0) {
+				return false;
+			}
+		}
+		auto* node = static_cast<ParamNode*>(replacement.getElementAddress(index));
+		node->value = value;
+		node->interpolated = interpolated;
+		return true;
+	};
+
+	// Pin both sides of the edit so interpolation outside the range still
+	// follows the original curve.
+	bool hasOutside = end - start < loopLength;
+	int32_t before = start == 0 ? loopLength - 1 : start - 1;
+	if (hasOutside
+	    && ((replacement.searchExact(before) < 0 && !write(before, valueAt(before), oldNode(first)->interpolated))
+	        || !write(end == loopLength ? 0 : end, valueAt(end == loopLength ? 0 : end), false))) {
+		return false;
+	}
+	if (!write(start, valueAt(end - 1), false)) {
+		return false;
+	}
+	int32_t previousPosition = start;
+	int32_t previousValue = valueAt(end - 1);
+	auto writeSegmentEnd = [&](int32_t position, int32_t value, bool interpolated, bool startsRamp = false) {
+		if (position <= previousPosition || (!startsRamp && !interpolated && value == previousValue)) {
+			return true;
+		}
+		previousPosition = position;
+		previousValue = value;
+		return write(position, value, interpolated);
+	};
+	for (int32_t i = last - 1; i >= first && oldNode(i)->pos > start; --i) {
+		const ParamNode& node = *oldNode(i);
+		int32_t mirrored = start + (end - 1 - node.pos);
+		if (!writeSegmentEnd(mirrored, node.value, oldNode(i + 1)->interpolated, node.interpolated)) {
+			return false;
+		}
+		if (!node.interpolated && !writeSegmentEnd(mirrored + 1, valueAt(node.pos - 1), false)) {
+			return false;
+		}
+	}
+	int32_t next = nodes->search(start + 1, GREATER_OR_EQUAL);
+	if (!writeSegmentEnd(end - 1, valueAt(start), oldNode(next)->interpolated)
+	    || !action->recordParamChangeDefinitely(stack, true)) {
+		return false;
+	}
+	param.nodes.swapStateWith(&replacement);
+	stack->paramCollection->notifyParamModifiedInSomeWay(stack, param.getCurrentValue(), true, true, true);
+	return true;
+}
+
+bool InstrumentClipView::reverseNoteRange() {
+	InstrumentClip* clip = getCurrentInstrumentClip();
+	char modelStackMemory[MODEL_STACK_MAX_SIZE];
+	auto* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
+	bool hasNotes = false;
+	for (int32_t i = 0; i < clip->getNumNoteRows(); ++i) {
+		NoteRow* row = clip->noteRows.getElement(i);
+		int32_t length = modelStack->addNoteRow(clip->getNoteRowId(row, i), row)->getLoopLength();
+		int32_t end = std::min(reverseEnd, length);
+		if (end <= reverseStart) {
+			continue;
+		}
+		for (int32_t j = 0; j < row->notes.getNumElements(); ++j) {
+			const Note& note = *row->notes.getElement(j);
+			int64_t noteEnd = static_cast<int64_t>(note.pos) + note.length;
+			bool selected = note.pos >= reverseStart && note.pos < end;
+			if ((note.pos < reverseStart && noteEnd > reverseStart) || (note.pos < end && noteEnd > end)
+			    || (note.pos >= end && noteEnd - length > reverseStart)
+			    || (selected && reverseStart + (reverseEnd - note.pos) > length)) {
+				display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NOTE_RANGE_EDGE));
+				return false;
+			}
+			hasNotes |= selected;
+		}
+	}
+	if (!hasNotes) {
+		return false;
+	}
+
+	Action* action = actionLogger.getNewAction(ActionType::SELECTION_EDIT, ActionAddition::NOT_ALLOWED);
+	if (!action) {
+		return false;
+	}
+	for (int32_t i = 0; i < clip->getNumNoteRows(); ++i) {
+		NoteRow* row = clip->noteRows.getElement(i);
+		auto* rowStack = modelStack->addNoteRow(clip->getNoteRowId(row, i), row);
+		int32_t end = std::min(reverseEnd, rowStack->getLoopLength());
+		int32_t first = row->notes.search(reverseStart, GREATER_OR_EQUAL);
+		int32_t last = row->notes.search(end, GREATER_OR_EQUAL);
+		if (first >= last) {
+			continue;
+		}
+		if (!snapshotNoteRangeRow(action, clip, row, rowStack->noteRowId)) {
+			actionLogger.discardAction(action);
+			display->displayError(Error::INSUFFICIENT_RAM);
+			return false;
+		}
+	}
+
+	for (int32_t i = 0; i < clip->getNumNoteRows(); ++i) {
+		NoteRow* row = clip->noteRows.getElement(i);
+		auto* rowStack = modelStack->addNoteRow(clip->getNoteRowId(row, i), row);
+		int32_t end = std::min(reverseEnd, rowStack->getLoopLength());
+		int32_t first = row->notes.search(reverseStart, GREATER_OR_EQUAL);
+		int32_t last = row->notes.search(end, GREATER_OR_EQUAL);
+		if (first >= last) {
+			continue;
+		}
+
+		// Reverse in place so note attributes stay attached to their original pitches and durations.
+		for (int32_t left = first, right = last - 1; left <= right; ++left, --right) {
+			Note* a = row->notes.getElement(left);
+			Note* b = row->notes.getElement(right);
+			std::swap(*a, *b);
+			a->pos = reverseStart + (reverseEnd - a->pos - a->length);
+			if (a != b) {
+				b->pos = reverseStart + (reverseEnd - b->pos - b->length);
+			}
+		}
+
+		auto* summary = row->paramManager.getExpressionParamSetSummary();
+		auto* expression = static_cast<ExpressionParamSet*>(summary->paramCollection);
+		if (!expression) {
+			continue;
+		}
+		auto* params = rowStack->addOtherTwoThingsAutomaticallyGivenNoteRow()->addParamCollection(expression, summary);
+		// Where the selected span extends past a shorter row, only reverse the
+		// part whose reflection also exists on that row.
+		int32_t expressionStart = reverseStart + (reverseEnd - end);
+		for (int32_t dimension = 0; dimension < kNumExpressionDimensions; ++dimension) {
+			auto* param = params->addAutoParam(dimension, &expression->params[dimension]);
+			if (!reverseRangeExpression(action, param, expressionStart, end)) {
+				action->revert(BEFORE, setupModelStackWithSong(modelStackMemory, currentSong));
+				actionLogger.discardAction(action);
+				clip->expectEvent();
+				display->displayError(Error::INSUFFICIENT_RAM);
+				return false;
+			}
+		}
+	}
+	actionLogger.closeAction(ActionType::SELECTION_EDIT);
+	actionLogger.deleteLog(AFTER);
+	clip->expectEvent();
+	uiNeedsRendering(this);
+	return true;
 }
 
 void InstrumentClipView::commandShiftColour(int32_t offset) {
@@ -7641,6 +7923,12 @@ ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
 		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE; // Just be safe - maybe not necessary
 	}
 
+	validateNoteRangeViewport();
+	if (reverseButtonArmed && !reverseGestureConsumed && reversePads[0] >= 0) {
+		// Turning the encoder with a single held note is the legacy nudge gesture.
+		dispatchDeferredReversePad(false);
+	}
+	cancelReverseGesture();
 	selectionEncoderUsed = true;
 	// If holding down notes
 	if (isUIModeActive(UI_MODE_NOTES_PRESSED)) {
@@ -8529,6 +8817,21 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
 	                    drawUndefinedArea);
 	render_selected_note_pulse(whichRows, image);
 	validateNoteRangeViewport();
+	if (getCurrentUI() == this && (reverseStart >= 0 || (reverseButtonArmed && reversePads[0] >= 0))) {
+		for (int32_t x = 0; x < kDisplayWidth; ++x) {
+			int32_t pos = getPosFromSquare(x);
+			for (int32_t y = 0; y < kDisplayHeight; ++y) {
+				bool endpoint = reverseStart < 0 && reversePads[0] == y * kDisplayWidth + x;
+				bool within = reverseStart >= 0 && pos >= reverseStart && pos < reverseEnd && isSquareDefined(x);
+				if ((whichRows & (1 << y)) && (endpoint || within) && image[y][x] == colours::black
+				    && (!occupancyMask || !occupancyMask[y][x])) {
+					image[y][x] = endpoint || (y == 0 && (pos == reverseStart || getPosFromSquare(x + 1) >= reverseEnd))
+					                  ? RGB{15, 15, 15}
+					                  : RGB{5, 5, 5};
+				}
+			}
+		}
+	}
 	if (getCurrentUI() == this && (selectionActive || rangeAnchor >= 0)) {
 		for (int32_t x = 0; x < kDisplayWidth; ++x) {
 			if (!isSquareDefined(x)) {

@@ -95,3 +95,17 @@ at the left edge of the destination and keeps its original timing at any zoom.
 The lowest copied pitch is placed on the bottom visible pitch row.
 Paste replaces notes across the copied phrase's full span, including its gaps.
 The phrase must fit in the destination clip and note rows.
+
+## Reverse a time span
+
+In Instrument Clip view, finish any note selection first. Hold the horizontal
+encoder, then hold a grid pad and press another in a different column. The
+second pad immediately reverses the range between the two columns. The
+highlight stays visible until you release the horizontal encoder. Release the
+encoder before using Undo. Back has no effect while the reversal gesture is
+active.
+
+The reversal includes pitches off the displayed rows and mirrors the notes
+within the marked span, including any silence at the ends. A boundary that
+cuts through a note prevents the edit. Reverse works in Synth, Kit, MIDI and
+CV clips and creates one Undo step.

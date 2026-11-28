@@ -581,3 +581,15 @@ press(BACK)
 ```
 
 Restore the state from before the session and clear the selection.
+
+# Reverse a time span
+
+#COMMUNITY #CLIP #SYNTH #KIT #MIDI #CV
+
+```shortcut
+hold(X) + hold(GRID) + press(GRID)
+```
+
+With no note-selection session active, hold the first endpoint pad and press
+a second pad in a different column to reverse the span immediately. Release
+the horizontal encoder before using Undo.
