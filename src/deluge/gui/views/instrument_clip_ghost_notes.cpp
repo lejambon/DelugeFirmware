@@ -8,6 +8,7 @@
 #include "gui/views/instrument_clip_view.h"
 #include "gui/views/view.h"
 #include "hid/display/display.h"
+#include "model/action/action_logger.h"
 #include "model/clip/clip_instance.h"
 #include "model/clip/instrument_clip.h"
 #include "model/instrument/non_audio_instrument.h"
@@ -143,10 +144,21 @@ void InstrumentClipView::syncGhostFocus() {
 		ghostFocusClip = clip;
 		ghostInstanceStart = start;
 		ghostEntryPosition = -1;
-		ghostLoopStart = std::max<int32_t>(start, 0);
-		ghostReferenceColumn = 0;
-		ghostReferenceOffset = 0;
+		ghostFocusPosition.loopStart = std::max<int32_t>(start, 0);
+		ghostFocusPosition.referenceColumn = 0;
+		ghostFocusPosition.referenceOffset = 0;
 	}
+}
+
+deluge::gui::composition::GhostFocusPosition InstrumentClipView::getGhostFocusPosition() {
+	syncGhostFocus();
+	return ghostFocusPosition;
+}
+
+void InstrumentClipView::restoreGhostFocusPosition(deluge::gui::composition::GhostFocusPosition position) {
+	syncGhostFocus();
+	ghostEntryPosition = -1;
+	ghostFocusPosition = position;
 }
 
 void InstrumentClipView::setGhostNotesArrangerEntry(int32_t start, int32_t length, int32_t position) {
@@ -166,7 +178,7 @@ void InstrumentClipView::setGhostFocusPosition(int32_t position) {
 	auto* clip = getCurrentInstrumentClip();
 	int32_t start = std::max<int32_t>(ghostInstanceStart, 0);
 	auto [loopStart, local] = deluge::gui::composition::loopPositionAt(position, start, clip->loopLength);
-	ghostLoopStart = loopStart;
+	ghostFocusPosition.loopStart = loopStart;
 	int32_t repeat = (loopStart - start) / clip->loopLength;
 	if (playsBackward(clip->sequenceDirectionMode, repeat)) {
 		local = deluge::gui::composition::reflectTick(local, clip->loopLength);
@@ -174,13 +186,14 @@ void InstrumentClipView::setGhostFocusPosition(int32_t position) {
 
 	auto& scroll = currentSong->xScroll[NAVIGATION_CLIP];
 	uint32_t zoom = currentSong->xZoom[NAVIGATION_CLIP];
-	int32_t columnOffset = getPosFromSquare(ghostReferenceColumn, 0, zoom);
+	int32_t columnOffset = getPosFromSquare(ghostFocusPosition.referenceColumn, 0, zoom);
 	// Keep the beat under the same column if it fits in this source loop.
 	int32_t alignment = inTripletsView() ? currentSong->tripletsLevel * 3 : zoom;
 	int32_t unaligned = std::max<int32_t>(0, local - columnOffset);
 	scroll = unaligned / alignment * alignment;
-	ghostReferenceColumn = std::clamp<int32_t>(getSquareFromPos(local), 0, kDisplayWidth - 1);
-	ghostReferenceOffset = std::max<int32_t>(0, local - getPosFromSquare(ghostReferenceColumn));
+	ghostFocusPosition.referenceColumn = std::clamp<int32_t>(getSquareFromPos(local), 0, kDisplayWidth - 1);
+	ghostFocusPosition.referenceOffset =
+	    std::max<int32_t>(0, local - getPosFromSquare(ghostFocusPosition.referenceColumn));
 }
 
 int32_t InstrumentClipView::ghostNotesArrangerPlaybackOffset(int32_t localScroll) {
@@ -198,27 +211,28 @@ int32_t InstrumentClipView::ghostNotesArrangerPlaybackOffset(int32_t localScroll
 		return localScroll;
 	}
 
-	int32_t repeat = (ghostLoopStart - ghostInstanceStart) / clip->loopLength;
+	int32_t repeat = (ghostFocusPosition.loopStart - ghostInstanceStart) / clip->loopLength;
 	int32_t local = std::clamp<int32_t>(localScroll, 0, clip->loopLength - 1);
 	if (playsBackward(clip->sequenceDirectionMode, repeat)) {
 		local = deluge::gui::composition::reflectTick(local, clip->loopLength);
 	}
-	int64_t offset = static_cast<int64_t>(ghostLoopStart - ghostInstanceStart) + local;
+	int64_t offset = static_cast<int64_t>(ghostFocusPosition.loopStart - ghostInstanceStart) + local;
 	return std::min<int64_t>(offset, instance->length - 1);
 }
 
 void InstrumentClipView::switchGhostFocus(int8_t offset) {
 	syncGhostFocus();
 	auto* clip = getCurrentInstrumentClip();
-	int32_t repeat = (ghostLoopStart - std::max<int32_t>(ghostInstanceStart, 0)) / clip->loopLength;
-	int32_t left = getPosFromSquare(ghostReferenceColumn);
-	int32_t right = getPosFromSquare(ghostReferenceColumn + 1);
-	int32_t offsetWithinColumn = std::clamp<int32_t>(ghostReferenceOffset, 0, std::max<int32_t>(0, right - left - 1));
+	int32_t repeat = (ghostFocusPosition.loopStart - std::max<int32_t>(ghostInstanceStart, 0)) / clip->loopLength;
+	int32_t left = getPosFromSquare(ghostFocusPosition.referenceColumn);
+	int32_t right = getPosFromSquare(ghostFocusPosition.referenceColumn + 1);
+	int32_t offsetWithinColumn =
+	    std::clamp<int32_t>(ghostFocusPosition.referenceOffset, 0, std::max<int32_t>(0, right - left - 1));
 	int32_t local = std::min(left + offsetWithinColumn, clip->loopLength - 1);
 	if (playsBackward(clip->sequenceDirectionMode, repeat)) {
 		local = deluge::gui::composition::reflectTick(local, clip->loopLength);
 	}
-	int32_t tick = ghostLoopStart + local;
+	int32_t tick = ghostFocusPosition.loopStart + local;
 	bool inArranger = ghostInstanceStart >= 0;
 	if (inArranger) {
 		auto* current = instanceAt(clip->output, ghostInstanceStart);
@@ -274,6 +288,10 @@ void InstrumentClipView::switchGhostFocus(int8_t offset) {
 		}
 	}
 
+	// Further edits belong to an independent undo action on the newly focused part.
+	if (auto* action = actionLogger.firstAction[BEFORE]) {
+		actionLogger.closeAction(action->type);
+	}
 	int32_t bottomPitch = clip->getYNoteFromYDisplay(0, currentSong);
 	currentSong->setCurrentClip(destination);
 	currentSong->lastClipInstanceEnteredStartPos = destinationStart;
@@ -311,7 +329,7 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 	}
 	syncGhostFocus();
 	bool inArranger = ghostInstanceStart >= 0;
-	int32_t repeat = (ghostLoopStart - std::max<int32_t>(ghostInstanceStart, 0)) / active->loopLength;
+	int32_t repeat = (ghostFocusPosition.loopStart - std::max<int32_t>(ghostInstanceStart, 0)) / active->loopLength;
 	bool backward = playsBackward(active->sequenceDirectionMode, repeat);
 
 	std::array<int32_t, kDisplayWidth> starts;
@@ -319,12 +337,12 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 	for (int32_t x = 0; x < kDisplayWidth; ++x) {
 		int32_t left = getPosFromSquare(x);
 		int32_t right = getPosFromSquare(x + 1);
-		starts[x] =
-		    std::clamp<int64_t>(static_cast<int64_t>(ghostLoopStart) + (backward ? active->loopLength - right : left),
-		                        0, kMaxSequenceLength);
-		ends[x] =
-		    std::clamp<int64_t>(static_cast<int64_t>(ghostLoopStart) + (backward ? active->loopLength - left : right),
-		                        0, kMaxSequenceLength);
+		starts[x] = std::clamp<int64_t>(static_cast<int64_t>(ghostFocusPosition.loopStart)
+		                                    + (backward ? active->loopLength - right : left),
+		                                0, kMaxSequenceLength);
+		ends[x] = std::clamp<int64_t>(static_cast<int64_t>(ghostFocusPosition.loopStart)
+		                                  + (backward ? active->loopLength - left : right),
+		                              0, kMaxSequenceLength);
 	}
 	int32_t visibleStart = std::max<int32_t>(0, backward ? starts.back() : starts.front());
 	int32_t visibleEnd = backward ? ends.front() : ends.back();

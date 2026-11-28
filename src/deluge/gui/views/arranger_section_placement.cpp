@@ -187,7 +187,7 @@ void ArrangerView::commitSectionPlacement() {
 		endSectionPlacement();
 		return;
 	}
-	auto* action = actionLogger.getNewAction(ActionType::CLIP_INSTANCE_EDIT, ActionAddition::NOT_ALLOWED);
+	auto* action = actionLogger.getNewAction(ActionType::CLIP_INSTANCE_EDIT, ActionAddition::NOT_ALLOWED, false);
 	if (!action) {
 		display->displayError(Error::INSUFFICIENT_RAM);
 		return;
@@ -200,7 +200,7 @@ void ArrangerView::commitSectionPlacement() {
 		Error error = consequence->revert(AFTER, model);
 		if (error != Error::NONE) {
 			action->revert(BEFORE, model);
-			action->deleteAllConsequences(BEFORE, currentSong);
+			actionLogger.discardAction(action);
 			display->displayError(error);
 			return;
 		}
@@ -209,6 +209,7 @@ void ArrangerView::commitSectionPlacement() {
 	}
 
 	actionLogger.closeAction(ActionType::CLIP_INSTANCE_EDIT);
+	actionLogger.deleteLog(AFTER);
 	for (int32_t i = 0; i < clips.getNumElements(); ++i) {
 		auto* part = clips.getClipAtIndex(i);
 		if (isSectionPart(part, sectionToPlace)) {

@@ -19,6 +19,7 @@
 
 #include "definitions_cxx.hpp"
 #include "gui/views/clip_view.h"
+#include "gui/views/composition_timing.h"
 #include "hid/button.h"
 #include "model/clip/instrument_clip_minder.h"
 #include "model/iterance/iterance.h"
@@ -196,6 +197,8 @@ public:
 	void openedInBackground();
 	void setGhostNotesArrangerEntry(int32_t start, int32_t length, int32_t position);
 	int32_t ghostNotesArrangerPlaybackOffset(int32_t localScroll);
+	deluge::gui::composition::GhostFocusPosition getGhostFocusPosition();
+	void restoreGhostFocusPosition(deluge::gui::composition::GhostFocusPosition position);
 	bool renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
 	                    uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], bool drawUndefinedArea = true) override;
 	void performActualRender(uint32_t whichRows, RGB* image, uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth],
@@ -357,9 +360,7 @@ private:
 	InstrumentClip* ghostFocusClip = nullptr;
 	int32_t ghostInstanceStart = -1;
 	int32_t ghostEntryPosition = -1;
-	int32_t ghostLoopStart = 0;
-	int32_t ghostReferenceColumn = 0;
-	int32_t ghostReferenceOffset = 0;
+	deluge::gui::composition::GhostFocusPosition ghostFocusPosition{};
 	bool ghostSelectPressed = false;
 
 	void syncGhostFocus();

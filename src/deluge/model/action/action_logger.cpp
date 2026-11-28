@@ -73,6 +73,12 @@ void ActionLogger::deleteLastActionIfEmpty() {
 	}
 }
 
+void ActionLogger::discardAction(Action* action) {
+	if (action && firstAction[BEFORE] == action) {
+		deleteLastAction();
+	}
+}
+
 void ActionLogger::deleteLastAction() {
 	Action* toDelete = firstAction[BEFORE];
 
@@ -83,12 +89,14 @@ void ActionLogger::deleteLastAction() {
 	delugeDealloc(toDelete);
 }
 
-Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addToExistingIfPossible) {
+Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addToExistingIfPossible, bool discardRedo) {
 
 	if (!currentSong) {
 		return nullptr;
 	}
-	deleteLog(AFTER);
+	if (discardRedo) {
+		deleteLog(AFTER);
+	}
 
 	// If not on a View, not allowed!
 	// Exception for sound editor note editor UI which can edit notes on the grid
@@ -194,6 +202,10 @@ Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addT
 
 		newAction->view = getRootUI();
 		newAction->currentClip = getCurrentClip();
+		if (newAction->view == &instrumentClipView && newAction->currentClip) {
+			newAction->clipInstanceStart = currentSong->lastClipInstanceEnteredStartPos;
+			newAction->ghostFocusPosition = instrumentClipView.getGhostFocusPosition();
+		}
 	}
 
 	updateAction(newAction);
@@ -604,6 +616,12 @@ otherOption:
 	}
 
 currentClipSwitchedOver:
+
+	if (doNavigation && action->view == &instrumentClipView && action->currentClip
+	    && getCurrentClip() == action->currentClip) {
+		currentSong->lastClipInstanceEnteredStartPos = action->clipInstanceStart;
+		instrumentClipView.restoreGhostFocusPosition(action->ghostFocusPosition);
+	}
 
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	ModelStack* modelStack = setupModelStackWithSong(modelStackMemory, currentSong);

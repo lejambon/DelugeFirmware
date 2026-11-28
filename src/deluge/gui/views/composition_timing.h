@@ -9,6 +9,12 @@
 
 namespace deluge::gui::composition {
 
+struct GhostFocusPosition {
+	int32_t loopStart = 0;
+	int32_t referenceColumn = 0;
+	int32_t referenceOffset = 0;
+};
+
 constexpr int32_t reflectTick(int32_t tick, int32_t loopLength) {
 	return loopLength - 1 - tick;
 }
