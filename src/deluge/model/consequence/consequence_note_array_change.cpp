@@ -21,10 +21,22 @@
 #include "model/note/note_row.h"
 
 ConsequenceNoteArrayChange::ConsequenceNoteArrayChange(InstrumentClip* newClip, int32_t newNoteRowId,
-                                                       NoteVector* newNoteVector, bool stealData) {
+                                                       NoteVector* newNoteVector, bool stealData,
+                                                       bool recreateMissingRow)
+    : recreateMissingRow(recreateMissingRow) {
 	type = Consequence::NOTE_ARRAY_CHANGE;
 	clip = newClip;
 	noteRowId = newNoteRowId;
+	if (recreateMissingRow) {
+		auto* row = clip->getNoteRowFromId(noteRowId);
+		muted = row->muted;
+		colourOffset = row->colourOffset;
+		probabilityValue = row->probabilityValue;
+		fillValue = row->fillValue;
+		iteranceValue = row->iteranceValue;
+		loopLengthIfIndependent = row->loopLengthIfIndependent;
+		sequenceDirectionMode = row->sequenceDirectionMode;
+	}
 
 	// Either steal the data...
 	if (stealData) {
@@ -37,11 +49,35 @@ ConsequenceNoteArrayChange::ConsequenceNoteArrayChange(InstrumentClip* newClip, 
 	}
 }
 
-Error ConsequenceNoteArrayChange::revert(TimeType time, ModelStack* modelStack) {
+Error ConsequenceNoteArrayChange::restoreMissingRow() {
+	// Recalculating the scale can prune empty melodic rows between the edit and its restoration.
+	if (!recreateMissingRow || !backedUpNoteVector.getNumElements() || clip->getNoteRowFromId(noteRowId)) {
+		return Error::NONE;
+	}
+	auto* row = clip->noteRows.insertNoteRowAtY(noteRowId, nullptr);
+	if (!row) {
+		return Error::INSUFFICIENT_RAM;
+	}
+	row->muted = muted;
+	row->colourOffset = colourOffset;
+	row->probabilityValue = probabilityValue;
+	row->fillValue = fillValue;
+	row->iteranceValue = iteranceValue;
+	row->loopLengthIfIndependent = loopLengthIfIndependent;
+	row->sequenceDirectionMode = sequenceDirectionMode;
+	row->lastProcessedPosIfIndependent = 0;
+	row->repeatCountIfIndependent = 0;
+	row->currentlyPlayingReversedIfIndependent = false;
+	return Error::NONE;
+}
 
+Error ConsequenceNoteArrayChange::revert(TimeType time, ModelStack* modelStack) {
+	if (auto error = restoreMissingRow(); error != Error::NONE) {
+		return error;
+	}
 	NoteRow* noteRow = clip->getNoteRowFromId(noteRowId);
 	if (!noteRow) {
-		return Error::BUG;
+		return recreateMissingRow ? Error::NONE : Error::BUG;
 	}
 
 	noteRow->notes.swapStateWith(&backedUpNoteVector);

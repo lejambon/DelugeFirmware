@@ -18,6 +18,7 @@
 #pragma once
 
 #include "model/consequence/consequence.h"
+#include "model/iterance/iterance.h"
 #include "model/note/note_vector.h"
 #include <cstdint>
 
@@ -25,12 +26,23 @@ class InstrumentClip;
 
 class ConsequenceNoteArrayChange final : public Consequence {
 public:
-	ConsequenceNoteArrayChange(InstrumentClip* newClip, int32_t newNoteRowId, NoteVector* newNoteVector,
-	                           bool stealData);
+	ConsequenceNoteArrayChange(InstrumentClip* newClip, int32_t newNoteRowId, NoteVector* newNoteVector, bool stealData,
+	                           bool recreateMissingRow = false);
 	Error revert(TimeType time, ModelStack* modelStack) override;
+	Error restoreMissingRow();
 
 	InstrumentClip* clip;
 	int32_t noteRowId;
 
 	NoteVector backedUpNoteVector;
+
+private:
+	bool recreateMissingRow;
+	bool muted{};
+	int8_t colourOffset{};
+	uint8_t probabilityValue{};
+	uint8_t fillValue{};
+	Iterance iteranceValue{};
+	int32_t loopLengthIfIndependent{};
+	SequenceDirection sequenceDirectionMode{};
 };

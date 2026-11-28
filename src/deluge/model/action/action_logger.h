@@ -37,8 +37,8 @@ public:
 	ActionLogger();
 
 	// warning - super not thread safe
-	Action* getNewAction(ActionType newActionType,
-	                     ActionAddition addToExistingIfPossible = ActionAddition::NOT_ALLOWED);
+	Action* getNewAction(ActionType newActionType, ActionAddition addToExistingIfPossible = ActionAddition::NOT_ALLOWED,
+	                     bool discardRedo = true);
 	void recordUnautomatedParamChange(ModelStackWithAutoParam const* modelStack,
 	                                  ActionType actionType = ActionType::PARAM_UNAUTOMATED_VALUE_CHANGE);
 	void recordSwingChange(int8_t swingBefore, int8_t swingAfter);
@@ -46,6 +46,8 @@ public:
 	Action* recordPerformanceViewPress(FXColumnPress fxPressBefore[kDisplayWidth],
 	                                   FXColumnPress fxPressAfter[kDisplayWidth], int32_t xDisplay);
 	void closeAction(ActionType actionType);
+	void discardAction(Action* action);
+	void mergeSelectionEdit(Action* action);
 	void closeActionUnlessCreatedJustNow(ActionType actionType);
 	void deleteAllLogs();
 	void deleteLog(int32_t time);

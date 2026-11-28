@@ -73,6 +73,45 @@ void ActionLogger::deleteLastActionIfEmpty() {
 	}
 }
 
+void ActionLogger::discardAction(Action* action) {
+	if (action && firstAction[BEFORE] == action) {
+		deleteLastAction();
+	}
+}
+
+void ActionLogger::mergeSelectionEdit(Action* action) {
+	Action* session = action->nextAction;
+	if (!session || session->type != ActionType::SELECTION_EDIT || !session->openForAdditions) {
+		return;
+	}
+	Consequence** insert = &session->firstConsequence;
+	while (action->firstConsequence) {
+		auto* current = action->firstConsequence;
+		action->firstConsequence = current->next;
+		bool alreadySaved = false;
+		if (current->type == Consequence::NOTE_ARRAY_CHANGE) {
+			auto* note = static_cast<ConsequenceNoteArrayChange*>(current);
+			alreadySaved = session->containsConsequenceNoteArrayChange(note->clip, note->noteRowId);
+		}
+		else if (current->type == Consequence::PARAM_CHANGE) {
+			auto& param = static_cast<ConsequenceParamChange*>(current)->modelStack;
+			alreadySaved = session->containsConsequenceParamChange(param.paramCollection, param.paramId);
+		}
+		if (alreadySaved) {
+			current->prepareForDestruction(BEFORE, currentSong);
+			current->~Consequence();
+			delugeDealloc(current);
+		}
+		else {
+			current->next = *insert;
+			*insert = current;
+			insert = &current->next;
+		}
+	}
+	deleteLastAction();
+	updateAction(session);
+}
+
 void ActionLogger::deleteLastAction() {
 	Action* toDelete = firstAction[BEFORE];
 
@@ -83,12 +122,17 @@ void ActionLogger::deleteLastAction() {
 	delugeDealloc(toDelete);
 }
 
-Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addToExistingIfPossible) {
+Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addToExistingIfPossible, bool discardRedo) {
 
 	if (!currentSong) {
 		return nullptr;
 	}
-	deleteLog(AFTER);
+	if (newActionType != ActionType::SELECTION_EDIT) {
+		instrumentClipView.confirmSelectionEdit();
+		if (discardRedo) {
+			deleteLog(AFTER);
+		}
+	}
 
 	// If not on a View, not allowed!
 	// Exception for sound editor note editor UI which can edit notes on the grid
@@ -137,7 +181,9 @@ Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addT
 		deleteLastActionIfEmpty();
 
 		// Make sure we close off any existing action
-		if (firstAction[BEFORE]) {
+		if (firstAction[BEFORE]
+		    && (newActionType != ActionType::SELECTION_EDIT
+		        || firstAction[BEFORE]->type != ActionType::SELECTION_EDIT)) {
 			firstAction[BEFORE]->openForAdditions = false;
 		}
 
@@ -340,6 +386,7 @@ Action* ActionLogger::recordPerformanceViewPress(FXColumnPress fxPressBefore[kDi
 // it just because we could then be in the middle of executing whichever function accessed the card and we don't know if
 // things will break?
 bool ActionLogger::revert(TimeType time, bool updateVisually, bool doNavigation) {
+	instrumentClipView.confirmSelectionEdit();
 	D_PRINTLN("ActionLogger::revert");
 
 	deleteLastActionIfEmpty();
@@ -787,6 +834,7 @@ void ActionLogger::closeActionUnlessCreatedJustNow(ActionType actionType) {
 }
 
 void ActionLogger::deleteAllLogs() {
+	instrumentClipView.confirmSelectionEdit();
 	deleteLog(BEFORE);
 	deleteLog(AFTER);
 }

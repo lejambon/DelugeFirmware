@@ -584,24 +584,24 @@ bool Song::anyScaleModeClips() {
 	return false;
 }
 
-NoteSet Song::notesInScaleModeClips() {
+NoteSet Song::notesInScaleModeClips(bool pruneEmptyRows) {
 	NoteSet notes;
 	for (InstrumentClip* instrumentClip : InstrumentClips::everywhere(this)) {
 		if (instrumentClip->isScaleModeClip()) {
-			instrumentClip->seeWhatNotesWithinOctaveArePresent(notes, key);
+			instrumentClip->seeWhatNotesWithinOctaveArePresent(notes, key, pruneEmptyRows);
 		}
 	}
 	return notes;
 }
 
-void Song::setRootNote(int32_t newRootNote, InstrumentClip* clipToAvoidAdjustingScrollFor) {
+void Song::setRootNote(int32_t newRootNote, InstrumentClip* clipToAvoidAdjustingScrollFor, bool pruneEmptyRows) {
 	// Setting the new root affects interpretation of existing notes done by notesInScaleModeClips(),
 	// so we need to do it before anything else.
 	int32_t oldRootNote = key.rootNote;
 	key.rootNote = newRootNote;
 
 	int32_t oldNumModeNotes = key.modeNotes.count();
-	NoteSet notesWithinOctavePresent = notesInScaleModeClips();
+	NoteSet notesWithinOctavePresent = notesInScaleModeClips(pruneEmptyRows);
 
 	// We don't want to reuse "OTHER SCALE", we want the Deluge to guess a new scale.
 	// Check if the previously set scale could fit the notes present in the clips

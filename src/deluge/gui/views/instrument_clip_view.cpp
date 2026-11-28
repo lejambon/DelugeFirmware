@@ -90,6 +90,7 @@
 #include "storage/multi_range/multi_range.h"
 #include "storage/storage_manager.h"
 #include "util/comparison.h"
+#include "util/exceptions.h"
 #include "util/finally.h"
 #include "util/functions.h"
 #include "util/lookuptables/lookuptables.h"
@@ -157,6 +158,8 @@ void InstrumentClipView::openedInBackground() {
 
 // Initializes some stuff to begin a new editing session
 void InstrumentClipView::focusRegained() {
+	clearNoteRange();
+	rangePads.fill(-1);
 	ClipView::focusRegained();
 
 	auditioningSilently = false; // Necessary?
@@ -248,6 +251,73 @@ ActionResult InstrumentClipView::commandExitScaleMode() {
 
 ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) {
 	using namespace deluge::hid::button;
+
+	if (getCurrentUI() == this) {
+		validateNoteRangeViewport();
+		if (b == LEARN && on) {
+			selectionLearnTapPending = selectionActive && isNoUIModeActive() && !Buttons::isButtonPressed(X_ENC)
+			                           && !Buttons::isButtonPressed(Y_ENC) && rangeAnchor < 0;
+			selectionLearnPressTime = AudioEngine::audioSampleTimer;
+		}
+		else if (b == LEARN && !on && selectionLearnTapPending) {
+			if (inCardRoutine || sdRoutineLock) {
+				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+			}
+			selectionLearnTapPending = false;
+			if (selectionActive && AudioEngine::audioSampleTimer - selectionLearnPressTime < kShortPressTime) {
+				view.endMIDILearn();
+				copySelectedNotes();
+				return ActionResult::DEALT_WITH;
+			}
+		}
+		else if (on) {
+			selectionLearnTapPending = false;
+		}
+
+		if (b == BACK && on && (selectionActive || rangeAnchor >= 0) && !Buttons::isButtonPressed(X_ENC)) {
+			if (inCardRoutine || sdRoutineLock) {
+				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+			}
+			cancelSelectionEdit();
+			return ActionResult::DEALT_WITH;
+		}
+		if (b == Y_ENC && on && getCurrentOutputType() != OutputType::KIT && isNoUIModeActive()
+		    && (selectionActive || !Buttons::isButtonPressed(SHIFT)) && !Buttons::isButtonPressed(X_ENC)) {
+			selectionEncoderHeld = true;
+			selectionEncoderUsed = false;
+			selectionConfirmPending = false;
+			selectionPressTime = AudioEngine::audioSampleTimer;
+			return ActionResult::DEALT_WITH;
+		}
+		if (b == Y_ENC && !on && selectionEncoderHeld) {
+			bool confirm =
+			    !selectionEncoderUsed && selectionActive
+			    && (selectionConfirmPending || AudioEngine::audioSampleTimer - selectionPressTime < kShortPressTime);
+			if (confirm && (inCardRoutine || sdRoutineLock)) {
+				selectionConfirmPending = true;
+				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+			}
+			selectionEncoderHeld = false;
+			if (confirm) {
+				clearNoteRange();
+			}
+			return ActionResult::DEALT_WITH;
+		}
+		bool holdingRangePad = rangePads[0] >= 0 || rangePads[1] >= 0;
+		if (b == SHIFT && (selectionActive || holdingRangePad)) {
+			// Handle Shift here so the Clip shortcut overlay doesn't cover the selection.
+			Buttons::commandToggleShift(on);
+			if (on && holdingRangePad) {
+				Buttons::preserveStickyShiftOnRelease();
+			}
+			return ActionResult::DEALT_WITH;
+		}
+		if (on
+		    && (b == TRIPLETS || b == SESSION_VIEW || b == KEYBOARD || b == CLIP_VIEW || b == SCALE_MODE
+		        || (b == BACK && selectionActive))) {
+			clearNoteRange();
+		}
+	}
 
 	maybeStartShortcutOverview(b, on);
 
@@ -732,7 +802,8 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 	else if (b == X_ENC) {
 
 		// If user wants to "multiple" Clip contents
-		if (on && Buttons::isShiftButtonPressed() && !isUIModeActiveExclusively(UI_MODE_NOTES_PRESSED)) {
+		if (on && !selectionActive && Buttons::isShiftButtonPressed()
+		    && !isUIModeActiveExclusively(UI_MODE_NOTES_PRESSED)) {
 			if (isNoUIModeActive()) {
 				if (inCardRoutine) {
 					return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
@@ -1301,13 +1372,92 @@ void InstrumentClipView::copyNotesToFile(Serializer& writer, bool selectedDrumOn
 	copyNotes(&writer, selectedDrumOnly);
 }
 
-void InstrumentClipView::deleteCopiedNoteRows() {
-	while (firstCopiedNoteRow) {
-		CopiedNoteRow* toDelete = firstCopiedNoteRow;
-		firstCopiedNoteRow = firstCopiedNoteRow->next;
-		toDelete->~CopiedNoteRow();
-		delugeDealloc(toDelete);
+static void freeCopiedNoteRows(CopiedNoteRow* first) {
+	while (first) {
+		auto* row = first;
+		first = row->next;
+		row->~CopiedNoteRow();
+		delugeDealloc(row);
 	}
+}
+
+void InstrumentClipView::deleteCopiedNoteRows() {
+	freeCopiedNoteRows(firstCopiedNoteRow);
+	firstCopiedNoteRow = nullptr;
+	copiedSelectionTiming = false;
+}
+
+void InstrumentClipView::copySelectedNotes() {
+	if (selectedRangeNotes.empty()) {
+		display->displayPopup(display->haveOLED() ? "No notes selected" : "NONE");
+		return;
+	}
+	auto* clip = getCurrentInstrumentClip();
+	auto bottom = selectedRangeNotes.front().first;
+	int32_t bottomVisual = clip->getYVisualFromYNote(bottom, currentSong);
+	auto firstPos = std::ranges::min(selectedRangeNotes, {}, [](const auto& key) { return key.second; }).second;
+	int32_t span = 0;
+	CopiedNoteRow* clipboard = nullptr;
+	auto cleanup = util::finally([&] { freeCopiedNoteRows(clipboard); });
+	auto** next = &clipboard;
+	for (auto first = selectedRangeNotes.begin(); first != selectedRangeNotes.end();) {
+		auto last = std::find_if(first, selectedRangeNotes.end(),
+		                         [pitch = first->first](const auto& key) { return key.first != pitch; });
+		auto* source = clip->getNoteRowForYNote(first->first);
+		if (!source) {
+			display->displayError(Error::BUG);
+			return;
+		}
+		auto* memory = GeneralMemoryAllocator::get().allocLowSpeed(sizeof(CopiedNoteRow));
+		if (!memory) {
+			display->displayError(Error::INSUFFICIENT_RAM);
+			return;
+		}
+		auto* copy = new (memory) CopiedNoteRow();
+		*next = copy;
+		next = &copy->next;
+		copy->yNote = first->first;
+		copy->yDisplay = clip->getYVisualFromYNote(first->first, currentSong) - bottomVisual;
+		copy->numNotes = last - first;
+		copy->notes = static_cast<Note*>(GeneralMemoryAllocator::get().allocLowSpeed(sizeof(Note) * copy->numNotes));
+		if (!copy->notes) {
+			display->displayError(Error::INSUFFICIENT_RAM);
+			return;
+		}
+		for (auto key = first; key != last; ++key) {
+			int32_t index = source->notes.searchExact(key->second);
+			if (index < 0) {
+				display->displayError(Error::BUG);
+				return;
+			}
+			Note note = *source->notes.getElement(index);
+			if (note.length > kMaxSequenceLength - (note.pos - firstPos)) {
+				display->displayError(Error::BUG);
+				return;
+			}
+			note.pos -= firstPos;
+			span = std::max(span, note.pos + note.length);
+			new (&copy->notes[key - first]) Note(note);
+		}
+		first = last;
+	}
+
+	deleteCopiedNoteRows();
+	firstCopiedNoteRow = clipboard;
+	cleanup.disable();
+	copiedSelectionTiming = true;
+	copiedScreenWidth = span;
+	copiedYNoteOfBottomRow = bottom;
+	copiedScaleType = clip->getScaleType();
+
+	char cue[28];
+	auto count = static_cast<unsigned>(selectedRangeNotes.size());
+	auto* action = actionLogger.firstAction[BEFORE];
+	if (!action || action->type != ActionType::SELECTION_EDIT || !action->openForAdditions) {
+		clearNoteRange();
+	}
+	snprintf(cue, sizeof(cue), display->haveOLED() ? "Copied %u %s" : "COPY", count, count == 1 ? "note" : "notes");
+	display->displayPopup(cue);
 }
 
 void InstrumentClipView::pasteAutomation(int32_t whichModEncoder, int32_t navSysId) {
@@ -1386,6 +1536,11 @@ void InstrumentClipView::pasteNotes(bool overwriteExisting, bool pasteFromFile, 
                                     bool selectedDrumOnly) {
 
 	if (!firstCopiedNoteRow) {
+		return;
+	}
+
+	if (copiedSelectionTiming && !pasteFromFile) {
+		pasteSelectedNotes(overwriteExisting, selectedDrumOnly);
 		return;
 	}
 
@@ -1884,6 +2039,15 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
                                              0};
 
 ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocity) {
+	if (velocity) {
+		selectionLearnTapPending = false;
+	}
+	validateNoteRangeViewport();
+	if (velocity) {
+		if (x >= kDisplayWidth && getCurrentUI() == this) {
+			confirmSelectionEdit();
+		}
+	}
 
 	// Drum Randomizer
 	if (x == 15 && y == 2 && velocity > 0
@@ -1904,6 +2068,44 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
 	if (x < kDisplayWidth) {
 		if (sdRoutineLock) {
 			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+		}
+
+		int32_t pad = y * kDisplayWidth + x;
+		if (!velocity && (rangePads[0] == pad || rangePads[1] == pad)) {
+			if (rangeAnchor >= 0) {
+				applySelectionGesture();
+				rangeAnchor = -1;
+				renderUIsForOled();
+			}
+			for (auto& held : rangePads) {
+				if (held == pad) {
+					held = -1;
+				}
+			}
+			uiNeedsRendering(this);
+			return ActionResult::DEALT_WITH;
+		}
+		if (velocity && getCurrentUI() == this && (selectionActive || selectionEncoderHeld) && isNoUIModeActive()
+		    && (selectionActive || rangeAnchor >= 0 || !Buttons::isButtonPressed(deluge::hid::button::SHIFT))
+		    && !Buttons::isButtonPressed(deluge::hid::button::X_ENC)) {
+			selectionEncoderUsed = true;
+			exitedShortcutOverview = true;
+			int32_t length = getCurrentInstrumentClip()->getMaxLength();
+			if (isSquareDefined(x) && getPosFromSquare(x) < length) {
+				Buttons::preserveStickyShiftOnRelease();
+				if (rangePads[0] < 0 && rangePads[1] < 0) {
+					rangePads[0] = pad;
+					rangeAnchor = x;
+					rangeAnchorY = y;
+					setRangeViewport();
+				}
+				else if (rangeAnchor >= 0 && rangePads[1] < 0 && rangePads[0] != pad) {
+					rangePads[1] = pad;
+					showSelectionSpanPreview();
+				}
+				uiNeedsRendering(this);
+			}
+			return ActionResult::DEALT_WITH;
 		}
 
 		// Perhaps the user wants to enter the SoundEditor via a shortcut. They can do this by holding an audition pad
@@ -6395,9 +6597,13 @@ static const uint32_t verticalScrollUIModes[] = {
 };
 
 ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCardRoutine) {
+	selectionLearnTapPending = false;
+	selectionEncoderUsed = true;
 
 	exitedShortcutOverview = true;
-	if (inCardRoutine && !allowSomeUserActionsEvenWhenInCardRoutine) {
+	if (inCardRoutine
+	    && (!allowSomeUserActionsEvenWhenInCardRoutine
+	        || (getCurrentUI() == this && selectionActive && Buttons::isButtonPressed(hid::button::Y_ENC)))) {
 		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE; // Allow sometimes.
 	}
 
@@ -6406,9 +6612,33 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
 
+	validateNoteRangeViewport();
+	if (selectionEncoderHeld && (rangePads[0] >= 0 || rangePads[1] >= 0)
+	    && !Buttons::isButtonPressed(hid::button::X_ENC)) {
+		return ActionResult::DEALT_WITH;
+	}
+	if (getCurrentUI() == this && selectionActive && isNoUIModeActive()
+	    && !Buttons::isButtonPressed(hid::button::X_ENC)) {
+		Buttons::preserveStickyShiftOnRelease();
+		if (!Buttons::isButtonPressed(hid::button::Y_ENC)) {
+			return scrollVertical(offset, inCardRoutine, false, modelStack);
+		}
+		bool octave = Buttons::isShiftButtonPressed();
+		if (!selectedRangeNotes.empty()) {
+			int32_t step = offset > 0 ? 1 : -1;
+			for (; offset; offset -= step) {
+				if (!transposeNotesInRange(step, octave, 0, getCurrentInstrumentClip()->getMaxLength(), true)) {
+					break;
+				}
+			}
+		}
+		return ActionResult::DEALT_WITH;
+	}
+
 	// If horizontal encoder button pressed, rotate notes within octave
 	if (Buttons::isButtonPressed(deluge::hid::button::X_ENC)) {
 		if (getCurrentOutputType() != OutputType::KIT) {
+			confirmSelectionEdit();
 			commandTransposeScreen(offset, Buttons::isButtonPressed(hid::button::Y_ENC));
 			return ActionResult::DEALT_WITH;
 		}
@@ -6477,23 +6707,203 @@ ActionResult InstrumentClipView::commandTransposeKey(int32_t offset, bool inCard
 }
 
 void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
+	int32_t start = currentSong->xScroll[NAVIGATION_CLIP];
+	transposeNotesInRange(offset, inOctave, start, start + currentSong->xZoom[NAVIGATION_CLIP] * kDisplayWidth, false);
+}
+
+static bool snapshotNoteRangeRow(Action* action, InstrumentClip* clip, NoteRow* row, int32_t rowId,
+                                 int32_t additionalNotes = 0, bool recreateMissingRow = false) {
+	NoteVector editable;
+	if (!editable.cloneFrom(&row->notes)
+	    || (additionalNotes > 0 && !editable.ensureEnoughSpaceAllocated(additionalNotes))
+	    || action->recordNoteArrayChangeDefinitely(clip, rowId, &row->notes, true, recreateMissingRow) != Error::NONE) {
+		return false;
+	}
+	row->notes.swapStateWith(&editable);
+	return true;
+}
+
+void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selectedDrumOnly) {
+	auto* clip = getCurrentInstrumentClip();
+	int32_t start = getPosFromSquare(0);
+	auto doesNotFit = [&] { display->displayPopup(display->haveOLED() ? "Notes don't fit" : "FIT"); };
+	if (start < 0 || copiedScreenWidth > clip->loopLength - start) {
+		doesNotFit();
+		return;
+	}
+	int32_t end = start + copiedScreenWidth;
+	bool kit = clip->output->type == OutputType::KIT;
+	bool preservePitch = !kit && copiedScaleType != clip->getScaleType();
+	int32_t bottom = kit ? clip->yScroll : clip->getYNoteFromYDisplay(0, currentSong);
+	auto destinationId = [&](const CopiedNoteRow* row) -> int32_t {
+		if (kit) {
+			return selectedDrumOnly ? getCurrentKit()->getDrumIndex(getCurrentKit()->selectedDrum)
+			                        : bottom + row->yDisplay;
+		}
+		return preservePitch ? bottom + row->yNote - copiedYNoteOfBottomRow
+		                     : clip->getYNoteFromYDisplay(row->yDisplay, currentSong);
+	};
+	char memory[MODEL_STACK_MAX_SIZE];
+	auto* model = currentSong->setupModelStackWithCurrentClip(memory);
+	bool scaleNeedsUpdate = false;
+	std::vector<int32_t> missingRows;
+	try {
+		for (auto* copy = firstCopiedNoteRow; copy; copy = copy->next) {
+			int32_t id = destinationId(copy);
+			if (kit ? (id < 0 || id >= clip->getNumNoteRows()) : !clip->isScrollWithinRange(0, id)) {
+				doesNotFit();
+				return;
+			}
+			auto* row = kit ? clip->noteRows.getElement(id) : clip->getNoteRowForYNote(id);
+			if (row && end > model->addNoteRow(id, row)->getLoopLength()) {
+				doesNotFit();
+				return;
+			}
+			if (!kit && !row) {
+				missingRows.push_back(id);
+			}
+			scaleNeedsUpdate |= !kit && !currentSong->isYNoteAllowed(id, clip->inScaleMode);
+		}
+	} catch (deluge::exception) {
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return;
+	}
+	Action* action = actionLogger.getNewAction(ActionType::NOTES_PASTE, ActionAddition::NOT_ALLOWED, false);
+	if (!action) {
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return;
+	}
+	auto rollback = [&](Error error) {
+		action->revert(BEFORE, setupModelStackWithSong(memory, currentSong));
+		actionLogger.discardAction(action);
+		for (int32_t id : missingRows) {
+			int32_t index;
+			if (clip->getNoteRowForYNote(id, &index)) {
+				clip->noteRows.deleteNoteRowAtIndex(index);
+			}
+		}
+		clip->expectEvent();
+		if (error == Error::NONE) {
+			doesNotFit();
+		}
+		else {
+			display->displayError(error);
+		}
+	};
+	// Delay scale recalculation until the note edit succeeds. The scale
+	// change can also adjust other clips' pitch viewports.
+	for (int32_t id : missingRows) {
+		if (!clip->getNoteRowForYNote(id) && !clip->noteRows.insertNoteRowAtY(id, nullptr)) {
+			rollback(Error::INSUFFICIENT_RAM);
+			return;
+		}
+	}
+	if (overwriteExisting) {
+		for (int32_t i = 0; i < clip->getNumNoteRows(); ++i) {
+			auto* row = clip->noteRows.getElement(i);
+			int32_t id = clip->getNoteRowId(row, i);
+			auto* stack = model->addNoteRow(id, row);
+			int32_t length = stack->getLoopLength();
+			if (start >= length || row->hasNoNotes()
+			    || (kit && selectedDrumOnly && id != destinationId(firstCopiedNoteRow))) {
+				continue;
+			}
+			if (!snapshotNoteRangeRow(action, clip, row, id, 0, !kit)) {
+				rollback(Error::INSUFFICIENT_RAM);
+				return;
+			}
+			Error error = row->clearArea(start, std::min(end, length) - start, stack, nullptr, length);
+			if (error != Error::NONE) {
+				rollback(error);
+				return;
+			}
+		}
+	}
+	for (auto* copy = firstCopiedNoteRow; copy; copy = copy->next) {
+		int32_t id = destinationId(copy);
+		auto* row = clip->getNoteRowFromId(id);
+		auto* stack = model->addNoteRow(id, row);
+		if ((!action->containsConsequenceNoteArrayChange(clip, id)
+		     && !snapshotNoteRangeRow(action, clip, row, id, 0, !kit))
+		    || !row->notes.ensureEnoughSpaceAllocated(copy->numNotes)) {
+			rollback(Error::INSUFFICIENT_RAM);
+			return;
+		}
+		for (int32_t i = 0; i < copy->numNotes; ++i) {
+			const Note& note = copy->notes[i];
+			int32_t pos = start + note.pos;
+			if (!row->attemptNoteAdd(pos, note.length, note.velocity, note.probability, note.iterance, note.fill, stack,
+			                         nullptr)) {
+				rollback(Error::NONE);
+				return;
+			}
+			auto* inserted = row->notes.getElement(row->notes.searchExact(pos));
+			if (inserted->length != note.length) {
+				rollback(Error::NONE);
+				return;
+			}
+			inserted->setLift(note.lift);
+		}
+	}
+	if (scaleNeedsUpdate) {
+		currentSong->setRootNote(currentSong->key.rootNote, nullptr, false);
+	}
+	actionLogger.updateAction(action);
+	actionLogger.deleteLog(AFTER);
+	actionLogger.closeAction(ActionType::NOTES_PASTE);
+	clip->expectEvent();
+	recalculateColours();
+	uiNeedsRendering(this);
+	display->displayPopup(display->haveOLED() ? "Notes pasted" : "PAST");
+}
+
+static bool snapshotRangeExpression(Action* action, ModelStackWithAutoParam* paramStack) {
+	if (action->containsConsequenceParamChange(paramStack->paramCollection, paramStack->paramId)) {
+		return true;
+	}
+	LazyParamNodeVector editable;
+	AutoParam& param = *paramStack->autoParam;
+	if (!editable.cloneFrom(&param.nodes) || !action->recordParamChangeDefinitely(paramStack, true)) {
+		return false;
+	}
+	param.nodes.swapStateWith(&editable);
+	return true;
+}
+
+bool InstrumentClipView::transposeNotesInRange(int32_t offset, bool inOctave, int32_t start, int32_t end,
+                                               bool selectedRange) {
+	if (!offset) {
+		return false;
+	}
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
 	InstrumentClip* clip = getCurrentInstrumentClip();
 
-	// Calculate horizontal bounds of current screen
-	int32_t xScroll = currentSong->xScroll[NAVIGATION_CLIP];
-	uint32_t xZoom = currentSong->xZoom[NAVIGATION_CLIP];
-	int32_t screenStartPos = xScroll;
-	int32_t screenEndPos = xScroll + (xZoom * kDisplayWidth);
-
 	auto num_note_rows = clip->getNumNoteRows();
+	int32_t scroll =
+	    (offset > 0 ? 1 : -1) * (inOctave ? (clip->inScaleMode ? currentSong->key.modeNotes.count() : 12) : 1);
+	auto destinationPitch = [&](int32_t pitch) -> int32_t {
+		if (!selectedRange) {
+			return currentSong->incrementYNoteInKey(pitch, offset, inOctave, clip->inScaleMode);
+		}
+		return inOctave
+		           ? pitch + (offset > 0 ? 12 : -12)
+		           : clip->getYNoteFromYVisual(clip->getYVisualFromYNote(pitch, currentSong) + scroll, currentSong);
+	};
+	auto selected = [&](int32_t pitch, int32_t pos) {
+		return pos >= start && pos < end
+		       && (!selectedRange || std::ranges::binary_search(selectedRangeNotes, std::pair{pitch, pos}));
+	};
+	if (selectedRange
+	    && !clip->isScrollWithinRange(
+	        scroll, clip->getYNoteFromYDisplay(scroll + (scroll > 0 ? kDisplayHeight - 1 : 0), currentSong))) {
+		return false;
+	}
 
-	// A row only moves if it has at least one note on the current screen.
-	auto rowHasNoteOnScreen = [&](NoteRow* noteRow) {
-		for (int32_t i = 0; i < noteRow->notes.getNumElements(); i++) {
-			Note* note = noteRow->notes.getElement(i);
-			if (note->pos >= screenStartPos && note->pos < screenEndPos) {
+	auto rowHasNoteInRange = [&](NoteRow* noteRow) {
+		int32_t first = noteRow->notes.search(start, GREATER_OR_EQUAL);
+		for (int32_t i = first; i < noteRow->notes.getNumElements() && noteRow->notes.getElement(i)->pos < end; ++i) {
+			if (selected(noteRow->y, noteRow->notes.getElement(i)->pos)) {
 				return true;
 			}
 		}
@@ -6510,18 +6920,118 @@ void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
 			continue;
 		}
 		int32_t currentYNote = noteRow->y;
-		int32_t destYNote = currentSong->incrementYNoteInKey(currentYNote, offset, inOctave, clip->inScaleMode);
+		int32_t destYNote = destinationPitch(currentYNote);
 		if (destYNote == currentYNote) {
 			continue;
 		}
 		// Rows can move in either direction regardless of `offset` - keeping within the octave wraps
 		// some of them the other way - so ask about the direction this row is actually travelling.
-		if (rowHasNoteOnScreen(noteRow) && !clip->isScrollWithinRange(destYNote - currentYNote, destYNote)) {
-			return;
+		if (rowHasNoteInRange(noteRow) && !clip->isScrollWithinRange(destYNote - currentYNote, destYNote)) {
+			return false;
 		}
 	}
 
-	// Collect all notes from visible rows that need to be moved
+	struct RowMove {
+		int32_t source;
+		int32_t destination;
+		int32_t count;
+	};
+	std::vector<RowMove> rowMoves;
+	size_t noteCount = 0;
+	try {
+		if (selectedRange) {
+			rowMoves.reserve(num_note_rows);
+		}
+	} catch (deluge::exception) {
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return false;
+	}
+	if (selectedRange) {
+		std::vector<int32_t> stationaryIndices;
+		// Check destination loop lengths and stationary notes before removing anything.
+		for (int32_t i = 0; i < num_note_rows; ++i) {
+			NoteRow* source = clip->noteRows.getElement(i);
+			int32_t pitch = destinationPitch(source->y);
+			if (pitch == source->y || !rowHasNoteInRange(source)) {
+				continue;
+			}
+			if (std::ranges::any_of(rowMoves, [pitch](const RowMove& move) { return move.destination == pitch; })) {
+				display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NOTE_RANGE_OVERLAP));
+				return false;
+			}
+			auto* destinationStack = clip->getNoteRowForYNote(pitch, modelStack);
+			NoteRow* destination = destinationStack->getNoteRowAllowNull();
+			int32_t loopLength = destination ? destinationStack->getLoopLength() : clip->loopLength;
+			int32_t sourceFirst = source->notes.search(start, GREATER_OR_EQUAL);
+			int32_t sourceLast = source->notes.search(end, GREATER_OR_EQUAL);
+			int32_t destinationCount = destination ? destination->notes.getNumElements() : 0;
+			stationaryIndices.clear();
+			try {
+				stationaryIndices.reserve(destinationCount);
+			} catch (deluge::exception) {
+				display->displayError(Error::INSUFFICIENT_RAM);
+				return false;
+			}
+			bool destinationMoves = destinationPitch(pitch) != pitch;
+			for (int32_t k = 0; k < destinationCount; ++k) {
+				int32_t pos = destination->notes.getElement(k)->pos;
+				if (!destinationMoves || !selected(pitch, pos)) {
+					stationaryIndices.push_back(k);
+				}
+			}
+			int32_t movingCount = 0;
+			for (int32_t j = sourceFirst; j < sourceLast; ++j) {
+				const Note& note = *source->notes.getElement(j);
+				if (!selected(source->y, note.pos)) {
+					continue;
+				}
+				++movingCount;
+				int64_t noteEnd = static_cast<int64_t>(note.pos) + note.length;
+				bool blocked = note.pos >= loopLength || note.length > loopLength;
+				auto overlaps = [&](const Note& other) {
+					for (int32_t shift : std::array<int32_t, 3>{-loopLength, 0, loopLength}) {
+						int64_t otherStart = static_cast<int64_t>(other.pos) + shift;
+						if (otherStart < noteEnd && otherStart + other.length > note.pos) {
+							return true;
+						}
+					}
+					return false;
+				};
+				int32_t next = j + 1;
+				while (next < sourceLast && !selected(source->y, source->notes.getElement(next)->pos)) {
+					++next;
+				}
+				if (next == sourceLast) {
+					next = sourceFirst;
+					while (!selected(source->y, source->notes.getElement(next)->pos)) {
+						++next;
+					}
+				}
+				blocked |= next != j && overlaps(*source->notes.getElement(next));
+				if (!stationaryIndices.empty() && !blocked) {
+					auto next = std::ranges::lower_bound(stationaryIndices, note.pos, {}, [&](int32_t index) {
+						return destination->notes.getElement(index)->pos;
+					});
+					int32_t previousIndex =
+					    next == stationaryIndices.begin() ? stationaryIndices.back() : *std::prev(next);
+					int32_t nextIndex = next == stationaryIndices.end() ? stationaryIndices.front() : *next;
+					blocked = overlaps(*destination->notes.getElement(previousIndex))
+					          || overlaps(*destination->notes.getElement(nextIndex));
+				}
+				if (blocked) {
+					display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NOTE_RANGE_OVERLAP));
+					return false;
+				}
+			}
+			rowMoves.push_back({source->y, pitch, movingCount});
+			noteCount += movingCount;
+		}
+		if (rowMoves.empty()) {
+			return false;
+		}
+	}
+
+	// Collect all notes starting inside the time range, including off-screen pitches.
 	struct NoteToMove {
 		int32_t sourceYNote;
 		int32_t destYNote;
@@ -6535,20 +7045,95 @@ void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
 		StolenParamNodes stolenMPE[kNumExpressionDimensions]{0};
 	};
 
-	std::vector<NoteToMove> notesToMove;
-	// allocate enough to probably not need to expand if there's lots of notes
-	notesToMove.reserve(100);
-	// First pass: collect all notes from visible rows within screen bounds
-	Action* action = actionLogger.getNewAction(ActionType::NOTE_EDIT, ActionAddition::ALLOWED);
+	if (!selectedRange) {
+		for (int32_t i = 0; i < num_note_rows; ++i) {
+			NoteRow* row = clip->noteRows.getElement(i);
+			if (destinationPitch(row->y) != row->y) {
+				noteCount += row->notes.search(end, GREATER_OR_EQUAL) - row->notes.search(start, GREATER_OR_EQUAL);
+			}
+		}
+	}
+	if (!noteCount) {
+		return false;
+	}
 
-	for (int32_t index = 0; index < num_note_rows; index++) {
+	std::vector<NoteToMove> notesToMove;
+	try {
+		notesToMove.reserve(noteCount);
+	} catch (deluge::exception) {
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return false;
+	}
+	auto releaseExpression = util::finally([&] {
+		for (NoteToMove& note : notesToMove) {
+			for (StolenParamNodes& stolen : note.stolenMPE) {
+				if (stolen.nodes) {
+					delugeDealloc(stolen.nodes);
+				}
+			}
+		}
+	});
+	// First pass: collect notes and their expression data.
+	Action* action = actionLogger.getNewAction(selectedRange ? ActionType::SELECTION_EDIT : ActionType::NOTE_EDIT,
+	                                           selectedRange ? ActionAddition::NOT_ALLOWED : ActionAddition::ALLOWED);
+	auto abortRangeEdit = [&] {
+		action->revert(BEFORE, setupModelStackWithSong(modelStackMemory, currentSong));
+		actionLogger.discardAction(action);
+		clip->expectEvent();
+		display->displayError(Error::INSUFFICIENT_RAM);
+	};
+	if (selectedRange) {
+		if (!action) {
+			return false;
+		}
+		for (const RowMove& move : rowMoves) {
+			NoteRow* dest = clip->getOrCreateNoteRowForYNote(move.destination, modelStack)->getNoteRowAllowNull();
+			if (!dest || !snapshotNoteRangeRow(action, clip, dest, move.destination, move.count, true)) {
+				abortRangeEdit();
+				return false;
+			}
+		}
+		for (const RowMove& move : rowMoves) {
+			if (!action->containsConsequenceNoteArrayChange(clip, move.source)
+			    && !snapshotNoteRangeRow(action, clip, clip->getNoteRowForYNote(move.source), move.source, 0, true)) {
+				abortRangeEdit();
+				return false;
+			}
+		}
+		for (const RowMove& move : rowMoves) {
+			if (clip->getNoteRowForYNote(move.source)->paramManager.getExpressionParamSet()
+			    && !clip->getNoteRowForYNote(move.destination)->paramManager.ensureExpressionParamSetExists(false)) {
+				abortRangeEdit();
+				return false;
+			}
+			for (int32_t pitch : {move.source, move.destination}) {
+				auto* rowStack = clip->getNoteRowForYNote(pitch, modelStack);
+				auto* summary = rowStack->getNoteRowAllowNull()->paramManager.getExpressionParamSetSummary();
+				auto* expression = static_cast<ExpressionParamSet*>(summary->paramCollection);
+				if (!expression) {
+					continue;
+				}
+				auto* params =
+				    rowStack->addOtherTwoThingsAutomaticallyGivenNoteRow()->addParamCollection(expression, summary);
+				for (int32_t dimension = 0; dimension < kNumExpressionDimensions; ++dimension) {
+					if (!snapshotRangeExpression(action,
+					                             params->addAutoParam(dimension, &expression->params[dimension]))) {
+						abortRangeEdit();
+						return false;
+					}
+				}
+			}
+		}
+	}
+
+	for (int32_t index = 0; index < clip->getNumNoteRows(); index++) {
 		NoteRow* noteRow = clip->noteRows.getElement(index);
 		ModelStackWithNoteRow* modelStackWithNoteRow = modelStack->addNoteRow(noteRow->y, noteRow);
 
 		if (noteRow && !noteRow->hasNoNotes()) {
 			int32_t currentYNote = noteRow->y;
 			// what if it's not in key?
-			auto destYNote = currentSong->incrementYNoteInKey(currentYNote, offset, inOctave, clip->inScaleMode);
+			auto destYNote = destinationPitch(currentYNote);
 			D_PRINTLN("Moving note from row %i to %i", currentYNote, destYNote);
 
 			// Skip if note would stay in same row
@@ -6556,13 +7141,12 @@ void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
 				continue;
 			}
 
-			// Collect only notes that are within the current horizontal screen position
+			// Collect notes by start time.
 			for (int32_t i = 0; i < noteRow->notes.getNumElements(); i++) {
 				Note* note = noteRow->notes.getElement(i);
 
-				// Check if note is within screen bounds
-				if (note->pos >= screenStartPos && note->pos < screenEndPos) {
-					NoteToMove ntm;
+				if (selected(currentYNote, note->pos)) {
+					NoteToMove& ntm = notesToMove.emplace_back();
 					ntm.sourceYNote = currentYNote;
 					ntm.destYNote = destYNote;
 					ntm.pos = note->pos;
@@ -6588,23 +7172,48 @@ void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
 							ModelStackWithAutoParam* modelStackWithAutoParam =
 							    modelStackWithParamCollection->addAutoParam(m, param);
 
-							param->stealNodes(modelStackWithAutoParam, note->pos, distanceToNextNote, loopLength,
-							                  action, &ntm.stolenMPE[m]);
+							if (!param->stealNodes(modelStackWithAutoParam, note->pos, distanceToNextNote, loopLength,
+							                       action, &ntm.stolenMPE[m])
+							    && selectedRange) {
+								abortRangeEdit();
+								return false;
+							}
+							if (selectedRange && ntm.stolenMPE[m].num) {
+								mpeParams->notifyParamModifiedInSomeWay(modelStackWithAutoParam,
+								                                        param->getCurrentValue(), true, true,
+								                                        param->isAutomated());
+							}
 						}
 					}
-
-					notesToMove.push_back(ntm);
 				}
 			}
 		}
 	}
 
-	// Second pass: delete all source notes (from screen positions). Can't do it safely while iterating
-	for (const auto& ntm : notesToMove) {
-		ModelStackWithNoteRow* modelStackWithNoteRow = clip->getNoteRowForYNote(ntm.sourceYNote, modelStack);
-		NoteRow* sourceRow = modelStackWithNoteRow->getNoteRowAllowNull();
-		if (sourceRow) {
-			sourceRow->deleteNoteByPos(modelStackWithNoteRow, ntm.pos, action);
+	// Remove the source notes before inserting anything into the destination rows.
+	if (selectedRange) {
+		for (const RowMove& move : rowMoves) {
+			NoteVector& notes = clip->getNoteRowForYNote(move.source)->notes;
+			// Keep the reserved capacity even if deleting the last existing note in a destination row.
+			bool receivesNotes = std::ranges::any_of(
+			    rowMoves, [&move](const RowMove& other) { return other.destination == move.source; });
+			bool emptyingShouldFreeMemory = notes.emptyingShouldFreeMemory;
+			notes.emptyingShouldFreeMemory &= !receivesNotes;
+			for (int32_t i = notes.search(end, GREATER_OR_EQUAL) - 1; i >= 0 && notes.getElement(i)->pos >= start;
+			     --i) {
+				if (selected(move.source, notes.getElement(i)->pos)) {
+					notes.deleteAtIndex(i, 1, !receivesNotes);
+				}
+			}
+			notes.emptyingShouldFreeMemory = emptyingShouldFreeMemory;
+		}
+	}
+	else {
+		for (const auto& ntm : notesToMove) {
+			auto* rowStack = clip->getNoteRowForYNote(ntm.sourceYNote, modelStack);
+			if (NoteRow* row = rowStack->getNoteRowAllowNull()) {
+				row->deleteNoteByPos(rowStack, ntm.pos, action);
+			}
 		}
 	}
 
@@ -6619,7 +7228,16 @@ void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
 				bool success = destRow->attemptNoteAdd(ntm.pos, ntm.length, ntm.velocity, ntm.probability, ntm.iterance,
 				                                       ntm.fill, destModelStack, action);
 
+				if (!success && selectedRange) {
+					abortRangeEdit();
+					return false;
+				}
 				if (success) {
+					if (selectedRange) {
+						int32_t noteIndex = destRow->notes.search(ntm.pos, GREATER_OR_EQUAL);
+						destRow->notes.getElement(noteIndex)->setLift(ntm.lift);
+					}
+
 					// Check if there are any MPE nodes to restore
 					int32_t anyActualNodes = 0;
 					for (int32_t m = 0; m < kNumExpressionDimensions; m++) {
@@ -6647,8 +7265,12 @@ void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
 							ModelStackWithAutoParam* modelStackWithAutoParam =
 							    modelStackWithParamCollection->addAutoParam(m, param);
 
-							param->insertStolenNodes(modelStackWithAutoParam, ntm.pos, distanceToNextNote, loopLength,
-							                         action, &ntm.stolenMPE[m]);
+							if (!param->insertStolenNodes(modelStackWithAutoParam, ntm.pos, distanceToNextNote,
+							                              loopLength, action, &ntm.stolenMPE[m])
+							    && selectedRange) {
+								abortRangeEdit();
+								return false;
+							}
 						}
 					}
 				}
@@ -6656,18 +7278,308 @@ void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
 		}
 	}
 
-	// insertStolenNodes() copies the nodes, so the stolen arrays are ours to free - including for any note that
-	// couldn't be placed
-	for (NoteToMove& ntm : notesToMove) {
-		for (StolenParamNodes& stolen : ntm.stolenMPE) {
-			if (stolen.num) {
-				delugeDealloc(stolen.nodes);
-			}
+	if (selectedRange) {
+		for (auto& [pitch, pos] : selectedRangeNotes) {
+			pitch = destinationPitch(pitch);
+		}
+		std::ranges::sort(selectedRangeNotes);
+		clip->yScroll += scroll;
+		setRangeViewport();
+		finishSelectionEdit(action);
+		showSelectionCount();
+		if (display->haveOLED()) {
+			display->displayPopup(inOctave ? (scroll > 0 ? "+1 octave" : "-1 octave")
+			                               : (scroll > 0 ? "+1 row" : "-1 row"));
+		}
+		else {
+			display->displayPopup(inOctave ? (scroll > 0 ? "+1OC" : "-1OC") : (scroll > 0 ? "+1" : "-1"));
 		}
 	}
-
+	clip->expectEvent();
 	recalculateColours();
 	uiNeedsRendering(getRootUI(), 0xFFFFFFFF, 0xFFFFFFFF);
+	return true;
+}
+
+void InstrumentClipView::setRangeViewport() {
+	rangeScroll = currentSong->xScroll[NAVIGATION_CLIP];
+	rangeZoom = currentSong->xZoom[NAVIGATION_CLIP];
+	rangeYScroll = getCurrentInstrumentClip()->yScroll;
+}
+
+void InstrumentClipView::toggleRangeNote(int32_t x, int32_t y) {
+	auto* clip = getCurrentInstrumentClip();
+	if (clip->output->type == OutputType::KIT) {
+		return;
+	}
+	int32_t pitch = clip->getYNoteFromYDisplay(y, currentSong);
+	auto* row = clip->getNoteRowForYNote(pitch);
+	if (!row) {
+		return;
+	}
+	int32_t first = row->notes.search(getPosFromSquare(x), GREATER_OR_EQUAL);
+	int32_t last = row->notes.search(getPosFromSquare(x + 1), GREATER_OR_EQUAL);
+	if (first == last) {
+		return;
+	}
+	auto noteKey = [&](int32_t i) { return std::pair{pitch, row->notes.getElement(i)->pos}; };
+	bool remove = true;
+	for (int32_t i = first; i < last && remove; ++i) {
+		remove = std::ranges::binary_search(selectedRangeNotes, noteKey(i));
+	}
+	if (!remove) {
+		try {
+			selectedRangeNotes.reserve(selectedRangeNotes.size() + last - first);
+		} catch (deluge::exception) {
+			display->displayError(Error::INSUFFICIENT_RAM);
+			return;
+		}
+	}
+	if (!selectionActive) {
+		selectionStartY = clip->yScroll;
+	}
+	selectionActive = true;
+	setRangeViewport();
+	for (int32_t i = first; i < last; ++i) {
+		auto key = noteKey(i);
+		auto found = std::ranges::lower_bound(selectedRangeNotes, key);
+		if (remove) {
+			selectedRangeNotes.erase(found);
+		}
+		else if (found == selectedRangeNotes.end() || *found != key) {
+			selectedRangeNotes.insert(found, key);
+		}
+	}
+	if (selectedRangeNotes.empty()) {
+		auto* action = actionLogger.firstAction[BEFORE];
+		if (!action || action->type != ActionType::SELECTION_EDIT || !action->openForAdditions) {
+			clearNoteRange();
+			return;
+		}
+	}
+	showSelectionCount(true);
+	if (!selectedRangeNotes.empty()) {
+		uiTimerManager.setTimer(TimerName::SELECTED_NOTE_PULSE, 50);
+	}
+}
+
+void InstrumentClipView::finishSelectionEdit(Action* action) {
+	actionLogger.updateAction(action);
+	actionLogger.mergeSelectionEdit(action);
+}
+
+void InstrumentClipView::cancelSelectionEdit() {
+	auto* action = actionLogger.firstAction[BEFORE];
+	if (action && action->type == ActionType::SELECTION_EDIT && action->openForAdditions) {
+		char memory[MODEL_STACK_MAX_SIZE];
+		action->revert(BEFORE, setupModelStackWithSong(memory, currentSong));
+		getCurrentInstrumentClip()->yScroll = selectionStartY;
+		actionLogger.discardAction(action);
+		getCurrentInstrumentClip()->expectEvent();
+		recalculateColours();
+	}
+	clearNoteRange();
+}
+
+void InstrumentClipView::confirmSelectionEdit() {
+	if (selectionActive || rangeAnchor >= 0) {
+		clearNoteRange();
+	}
+}
+
+void InstrumentClipView::clearNoteRange() {
+	selectionLearnTapPending = false;
+	bool restoreDisplay = (selectionActive || rangeAnchor >= 0) && getCurrentUI() == this;
+	if (selectionActive || rangeAnchor >= 0) {
+		uiNeedsRendering(this);
+	}
+	auto* action = actionLogger.firstAction[BEFORE];
+	if (action && action->type == ActionType::SELECTION_EDIT && action->openForAdditions) {
+		actionLogger.closeAction(ActionType::SELECTION_EDIT);
+		actionLogger.deleteLog(AFTER);
+	}
+	selectionActive = false;
+	selectionConfirmPending = false;
+	selectedRangeNotes.clear();
+	rangeAnchor = -1;
+	selectionEncoderHeld = false;
+	if (restoreDisplay) {
+		if (display->haveOLED()) {
+			renderUIsForOled();
+		}
+		else {
+			redrawNumericDisplay();
+		}
+	}
+}
+
+bool InstrumentClipView::selectionSpanContains(int32_t pitch, int32_t pos) {
+	if (rangeAnchor < 0 || rangePads[1] < 0) {
+		return false;
+	}
+	int32_t x = rangePads[1] % kDisplayWidth;
+	int32_t y = rangePads[1] / kDisplayWidth;
+	if (y == rangeAnchorY) {
+		return pos >= getPosFromSquare(std::min(x, rangeAnchor))
+		       && pos < getPosFromSquare(std::max(x, rangeAnchor) + 1);
+	}
+	auto* clip = getCurrentInstrumentClip();
+	int32_t row = clip->getYVisualFromYNote(pitch, currentSong) - clip->yScroll;
+	return x == rangeAnchor && row >= std::min(y, rangeAnchorY) && row <= std::max(y, rangeAnchorY)
+	       && pos >= getPosFromSquare(0) && pos < getPosFromSquare(kDisplayWidth);
+}
+
+void InstrumentClipView::applySelectionGesture() {
+	if (rangePads[1] < 0) {
+		toggleRangeNote(rangeAnchor, rangeAnchorY);
+		return;
+	}
+	if (rangePads[1] % kDisplayWidth != rangeAnchor && rangePads[1] / kDisplayWidth != rangeAnchorY) {
+		display->displayPopup(display->haveOLED() ? "Use one axis" : "AXIS");
+		return;
+	}
+	auto* clip = getCurrentInstrumentClip();
+	std::vector<std::pair<int32_t, int32_t>> additions;
+	try {
+		for (int32_t i = 0; i < clip->getNumNoteRows(); ++i) {
+			auto* row = clip->noteRows.getElement(i);
+			for (int32_t j = 0; j < row->notes.getNumElements(); ++j) {
+				int32_t pos = row->notes.getElement(j)->pos;
+				if (selectionSpanContains(row->y, pos)) {
+					additions.emplace_back(row->y, pos);
+				}
+			}
+		}
+		selectedRangeNotes.reserve(selectedRangeNotes.size() + additions.size());
+	} catch (deluge::exception) {
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return;
+	}
+	if (!additions.empty()) {
+		if (!selectionActive) {
+			selectionStartY = clip->yScroll;
+		}
+		selectionActive = true;
+		selectedRangeNotes.insert(selectedRangeNotes.end(), additions.begin(), additions.end());
+		std::ranges::sort(selectedRangeNotes);
+		auto duplicates = std::ranges::unique(selectedRangeNotes);
+		selectedRangeNotes.erase(duplicates.begin(), duplicates.end());
+		uiTimerManager.setTimer(TimerName::SELECTED_NOTE_PULSE, 50);
+	}
+	showSelectionCount(true);
+}
+
+size_t InstrumentClipView::countOffscreenSelection() {
+	auto* clip = getCurrentInstrumentClip();
+	size_t offscreen = 0;
+	int32_t start = getPosFromSquare(0);
+	int32_t end = getPosFromSquare(kDisplayWidth);
+	for (const auto& [pitch, pos] : selectedRangeNotes) {
+		int32_t row = clip->getYVisualFromYNote(pitch, currentSong) - clip->yScroll;
+		offscreen += pos < start || pos >= end || row < 0 || row >= kDisplayHeight;
+	}
+	return offscreen;
+}
+
+void InstrumentClipView::showSelectionCount(bool changed) {
+	if (!selectionActive || getCurrentUI() != this) {
+		return;
+	}
+	if (display->haveOLED()) {
+		renderUIsForOled();
+	}
+	else {
+		display->setText("SEL");
+		if (changed) {
+			char cue[5];
+			snprintf(cue, sizeof(cue), "%u", static_cast<unsigned>(std::min<size_t>(9999, selectedRangeNotes.size())));
+			display->displayPopup(cue);
+		}
+	}
+}
+
+void InstrumentClipView::showSelectionSpanPreview() {
+	if (display->haveOLED()) {
+		renderUIsForOled();
+	}
+	else {
+		int32_t endpoint = rangePads[1];
+		if (endpoint / kDisplayWidth == rangeAnchorY) {
+			display->displayPopup("TIME");
+		}
+		else {
+			display->displayPopup(endpoint % kDisplayWidth == rangeAnchor ? "PITC" : "AXIS");
+		}
+	}
+}
+
+void InstrumentClipView::renderOLED(deluge::hid::display::oled_canvas::Canvas& canvas) {
+	bool preview = rangeAnchor >= 0 && rangePads[1] >= 0;
+	if ((!selectionActive && !preview) || getCurrentUI() != this || stemExport.processStarted) {
+		InstrumentClipMinder::renderOLED(canvas);
+		return;
+	}
+	if (preview) {
+		auto* clip = getCurrentInstrumentClip();
+		unsigned add = 0;
+		unsigned offscreen = 0;
+		int32_t start = getPosFromSquare(0);
+		int32_t end = getPosFromSquare(kDisplayWidth);
+		for (int32_t i = 0; i < clip->getNumNoteRows(); ++i) {
+			auto* row = clip->noteRows.getElement(i);
+			int32_t y = clip->getYVisualFromYNote(row->y, currentSong) - clip->yScroll;
+			for (int32_t j = 0; j < row->notes.getNumElements(); ++j) {
+				int32_t pos = row->notes.getElement(j)->pos;
+				if (selectionSpanContains(row->y, pos)
+				    && !std::ranges::binary_search(selectedRangeNotes, std::pair{static_cast<int32_t>(row->y), pos})) {
+					++add;
+					offscreen += y < 0 || y >= kDisplayHeight || pos < start || pos >= end;
+				}
+			}
+		}
+		char cue[28];
+		canvas.drawScreenTitle("Note Selection");
+		snprintf(cue, sizeof(cue), "Add %u", add);
+		canvas.drawStringCentred(cue, 17 + OLED_MAIN_TOPMOST_PIXEL, kTextTitleSpacingX, kTextTitleSizeY);
+		snprintf(cue, sizeof(cue), "%u offscreen", offscreen);
+		canvas.drawStringCentred(cue, 34 + OLED_MAIN_TOPMOST_PIXEL, kTextSpacingX, kTextSpacingY);
+		return;
+	}
+
+	auto total = static_cast<unsigned>(selectedRangeNotes.size());
+	auto offscreen = static_cast<unsigned>(countOffscreenSelection());
+	char cue[24];
+	canvas.drawScreenTitle("Note Selection");
+	snprintf(cue, sizeof(cue), "%u %s", total, total == 1 ? "note" : "notes");
+	canvas.drawStringCentredShrinkIfNecessary(cue, 17 + OLED_MAIN_TOPMOST_PIXEL, kTextTitleSpacingX, kTextTitleSizeY);
+	int32_t statusY = 34 + OLED_MAIN_TOPMOST_PIXEL;
+	if (!total) {
+		canvas.drawStringCentred("Edits pending", statusY, kTextSpacingX, kTextSpacingY);
+	}
+	else if (offscreen == total) {
+		canvas.drawStringCentred("All offscreen", statusY, kTextSpacingX, kTextSpacingY);
+	}
+	else if (offscreen) {
+		snprintf(cue, sizeof(cue), "%u offscreen", offscreen);
+		canvas.drawStringCentred(cue, statusY, kTextSpacingX, kTextSpacingY);
+	}
+}
+
+void InstrumentClipView::validateNoteRangeViewport() {
+	if (!selectionActive && rangeAnchor < 0) {
+		return;
+	}
+	if (rangeScroll != currentSong->xScroll[NAVIGATION_CLIP] || rangeZoom != currentSong->xZoom[NAVIGATION_CLIP]
+	    || rangeYScroll != getCurrentInstrumentClip()->yScroll) {
+		rangeAnchor = -1;
+		setRangeViewport();
+		if (selectionActive) {
+			showSelectionCount();
+		}
+		else {
+			renderUIsForOled();
+		}
+	}
 }
 
 void InstrumentClipView::commandShiftColour(int32_t offset) {
@@ -6722,12 +7634,14 @@ shiftAllColour:
 static const uint32_t noteNudgeUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON, 0};
 
 ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
+	selectionLearnTapPending = false;
 	exitedShortcutOverview = true;
 	uiNeedsRendering(this);
 	if (sdRoutineLock) {
 		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE; // Just be safe - maybe not necessary
 	}
 
+	selectionEncoderUsed = true;
 	// If holding down notes
 	if (isUIModeActive(UI_MODE_NOTES_PRESSED)) {
 
@@ -6763,6 +7677,14 @@ ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
 
 	// Or, let parent deal with it
 	else {
+		if (getCurrentUI() == this && selectionActive) {
+			if (!getCurrentClip()->currentlyScrollableAndZoomable()) {
+				return ActionResult::DEALT_WITH;
+			}
+			xScrollBeforeFollowingAutoExtendingLinearRecording = -1;
+			Buttons::preserveStickyShiftOnRelease();
+			return navigateHorizontally(offset, true);
+		}
 		return ClipView::horizontalEncoderAction(offset);
 	}
 }
@@ -7606,6 +8528,41 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
 	                    currentSong->xZoom[NAVIGATION_CLIP], kDisplayWidth, kDisplayWidth + kSideBarWidth,
 	                    drawUndefinedArea);
 	render_selected_note_pulse(whichRows, image);
+	validateNoteRangeViewport();
+	if (getCurrentUI() == this && (selectionActive || rangeAnchor >= 0)) {
+		for (int32_t x = 0; x < kDisplayWidth; ++x) {
+			if (!isSquareDefined(x)) {
+				continue;
+			}
+			int32_t pos = getPosFromSquare(x);
+			int32_t squareEnd = getPosFromSquare(x + 1);
+			for (int32_t y = 0; y < kDisplayHeight; ++y) {
+				if (!(whichRows & (1 << y))) {
+					continue;
+				}
+				auto& colour = image[y][x];
+				bool preview = x == rangeAnchor && y == rangeAnchorY;
+				int32_t pitch = getCurrentInstrumentClip()->getYNoteFromYDisplay(y, currentSong);
+				auto* row = getCurrentInstrumentClip()->getNoteRowForYNote(pitch);
+				if (rangeAnchor >= 0 && rangePads[1] >= 0 && row) {
+					for (int32_t i = row->notes.search(pos, GREATER_OR_EQUAL); i < row->notes.getNumElements(); ++i) {
+						int32_t notePos = row->notes.getElement(i)->pos;
+						if (notePos >= squareEnd) {
+							break;
+						}
+						preview |= selectionSpanContains(pitch, notePos);
+					}
+				}
+				if (preview) {
+					colour = colour == colours::black ? RGB{15, 15, 15} : RGB::blend(colour, colours::black, 14000);
+				}
+				auto selected = std::ranges::lower_bound(selectedRangeNotes, std::pair{pitch, pos});
+				if (selected != selectedRangeNotes.end() && selected->first == pitch && selected->second < squareEnd) {
+					colour = RGB::blend(colour, colours::black, (AudioEngine::audioSampleTimer & 8192) ? 16000 : 5500);
+				}
+			}
+		}
+	}
 	PadLEDs::renderingLock = false;
 
 	return true;
@@ -8269,6 +9226,11 @@ void InstrumentClipView::resetSelectedNoteRowBlinking() {
 
 void InstrumentClipView::pulseSelectedNote() {
 	auto setup_timer = util::finally([] { uiTimerManager.setTimer(TimerName::SELECTED_NOTE_PULSE, 50); });
+
+	if (getCurrentUI() == this && !selectedRangeNotes.empty()) {
+		uiNeedsRendering(this, 0xFFFFFFFF, 0);
+		return;
+	}
 
 	// check if we should stop pulsing
 	if (getCurrentUI() != &soundEditor || !soundEditor.inNoteEditor() || numEditPadPresses || !get_remembered_note()) {

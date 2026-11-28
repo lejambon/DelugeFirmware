@@ -149,9 +149,10 @@ public:
 	bool hasUserScale();
 	/// Sets root note of key. If the previous scale no longer fits, changes to a new implied scale, which
 	/// can result in a new user scale being set.
-	void setRootNote(int32_t newRootNote, InstrumentClip* clipToAvoidAdjustingScrollFor = nullptr);
+	void setRootNote(int32_t newRootNote, InstrumentClip* clipToAvoidAdjustingScrollFor = nullptr,
+	                 bool pruneEmptyRows = true);
 	/// Returns a NoteSet with all notes currently in used in scale mdoe clips.
-	NoteSet notesInScaleModeClips();
+	NoteSet notesInScaleModeClips(bool pruneEmptyRows = true);
 
 	void setTempoFromNumSamples(double newTempoSamples, bool shouldLogAction);
 	void setupDefault();

@@ -17,9 +17,13 @@
 
 #include "model/consequence/consequence_param_change.h"
 #include "definitions_cxx.hpp"
+#include "model/clip/instrument_clip.h"
 #include "model/consequence/consequence.h"
+#include "model/note/note_row.h"
 #include "modulation/params/param_collection.h"
+#include "modulation/params/param_manager.h"
 #include "modulation/params/param_node_vector.h"
+#include "modulation/params/param_set.h"
 #include "util/functions.h"
 #include <new>
 
@@ -46,7 +50,46 @@ Error ConsequenceParamChange::revert(TimeType time, ModelStack* modelStackWithSo
 	// we swap our stored state with that of the param in question - like, actually swap the pointer to the
 	// ParamNodeVector, so it's real efficient!
 
-	modelStack.paramCollection->remotelySwapParamState(&state, &modelStack);
+	if (resolveExpressionRow) {
+		// Transposing again can move the clip's note-row array. Resolve the
+		// current row and parameter summary using the saved stable row ID.
+		auto* clip = static_cast<InstrumentClip*>(modelStack.getTimelineCounter());
+		bool isKit = clip->output->type == OutputType::KIT;
+		bool hasSavedExpression = state.nodes.getNumElements() || state.value;
+		NoteRow* row = clip->getNoteRowFromId(modelStack.noteRowId);
+		if (!row) {
+			if (isKit) {
+				return Error::BUG;
+			}
+			if (!hasSavedExpression) {
+				return Error::NONE;
+			}
+			row = clip->noteRows.insertNoteRowAtY(modelStack.noteRowId, nullptr);
+			if (!row) {
+				return Error::INSUFFICIENT_RAM;
+			}
+		}
+		if (!row->paramManager.getExpressionParamSet()) {
+			if (!hasSavedExpression) {
+				return Error::NONE;
+			}
+			if (!row->paramManager.ensureExpressionParamSetExists(isKit)) {
+				return Error::INSUFFICIENT_RAM;
+			}
+		}
+		auto* summary = row->paramManager.getExpressionParamSetSummary();
+		char memory[MODEL_STACK_MAX_SIZE];
+		auto* stack = setupModelStackWithSong(memory, modelStackWithSong->song)
+		                  ->addTimelineCounter(clip)
+		                  ->addNoteRow(modelStack.noteRowId, row)
+		                  ->addOtherTwoThingsAutomaticallyGivenNoteRow()
+		                  ->addParamCollection(summary->paramCollection, summary)
+		                  ->addParamId(modelStack.paramId);
+		summary->paramCollection->remotelySwapParamState(&state, stack);
+	}
+	else {
+		modelStack.paramCollection->remotelySwapParamState(&state, &modelStack);
+	}
 
 	return Error::NONE;
 }

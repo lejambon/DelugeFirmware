@@ -22,8 +22,10 @@
 #include "gui/ui/ui.h"
 #include "gui/ui_timer_manager.h"
 #include "gui/views/arranger_view.h"
+#include "gui/views/instrument_clip_view.h"
 #include "gui/views/session_view.h"
 #include "gui/views/view.h"
+#include "hid/encoder_input.h"
 #include "model/mod_controllable/mod_controllable.h"
 #include "model/settings/runtime_feature_settings.h"
 #include "playback/mode/playback_mode.h"
@@ -59,11 +61,10 @@ bool shiftCurrentlyStuck = false;
  * might be in the card routine, this flag lets the main loop handle illuminating the button when required.
  */
 bool shiftHasChangedSinceLastCheck;
-/**
- * Flag that represents whether another button was pressed while shift was held, and therefore we should ignore the
- * release of the shift for the purposes of toggling sticky shift.
- */
-bool considerShiftReleaseForSticky;
+// A short Shift tap toggles the latch. Ordinary chords clear it, while captured
+// selection gestures keep the latch in the state the player chose before the gesture.
+enum class StickyShiftRelease { CLEAR, TOGGLE, PRESERVE };
+static StickyShiftRelease stickyShiftRelease = StickyShiftRelease::CLEAR;
 /**
  * Flag that represents whether another button was pressed while cross screen was held, and therefore we should ignore
  * the release of the cross screen for the purposes of toggling cross screen mode.
@@ -74,6 +75,15 @@ bool buttonStates[NUM_BUTTON_COLS + 1][NUM_BUTTON_ROWS]; // The extra col is for
 
 ActionResult buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) {
 	using namespace deluge::hid::button;
+
+	if ((b == Y_ENC || (isButtonPressed(Y_ENC) && (b == SHIFT || b == X_ENC))) && isButtonPressed(b) != on
+	    && getCurrentUI() == &instrumentClipView && instrumentClipView.hasNoteSelection()) {
+		// Keep the current modifiers while queued detents are delivered. SD deferral retries this edge.
+		if (deluge::hid::encoders::dispatchPendingVerticalEncoder(inCardRoutine)
+		    == ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE) {
+			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+		}
+	}
 
 	// Must happen up here before it's actioned, because if its action accesses SD card, we might multiple-enter this
 	// function, and don't want to then be setting this after that later action, erasing what it set
@@ -88,7 +98,7 @@ ActionResult buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) {
 	if (on) {
 		// If the user presses a different button while holding shift, don't consider the shift press for the purposes
 		// of toggling sticky shift.
-		considerShiftReleaseForSticky = false;
+		ignoreCurrentShiftForSticky();
 		// If the user presses a different button while holding cross screen, don't consider the cross screen press for
 		// for the purposes of toggling cross screen mode
 		considerCrossScreenReleaseForCrossScreenMode = false;
@@ -249,7 +259,7 @@ void commandToggleShift(bool on) {
 		// Shift should always be active when the button is physically pressed.
 		shiftCurrentlyPressed = true;
 		// The next release has a chance of activating sticky keys
-		considerShiftReleaseForSticky = true;
+		stickyShiftRelease = StickyShiftRelease::TOGGLE;
 		// Shift has changed, make sure we notify.
 		shiftHasChangedSinceLastCheck = true;
 	}
@@ -269,10 +279,10 @@ void commandToggleShift(bool on) {
 			}
 			// We got a short press, maybe enable sticky keys
 			// 5th of a second
-			if (delta < FlashStorage::holdTime) {
+			if (delta < FlashStorage::holdTime && stickyShiftRelease != StickyShiftRelease::PRESERVE) {
 				// unstick shift if another button was pressed while shift was held, or we were already stuck and
 				// this short press is to get us unstuck.
-				shiftCurrentlyStuck = considerShiftReleaseForSticky && !shiftCurrentlyStuck;
+				shiftCurrentlyStuck = stickyShiftRelease == StickyShiftRelease::TOGGLE && !shiftCurrentlyStuck;
 			}
 		}
 
@@ -330,7 +340,15 @@ void noPressesHappening(bool inCardRoutine) {
 	}
 }
 void ignoreCurrentShiftForSticky() {
-	considerShiftReleaseForSticky = false;
+	if (stickyShiftRelease == StickyShiftRelease::TOGGLE) {
+		stickyShiftRelease = StickyShiftRelease::CLEAR;
+	}
+}
+
+void preserveStickyShiftOnRelease() {
+	if (isButtonPressed(deluge::hid::button::SHIFT)) {
+		stickyShiftRelease = StickyShiftRelease::PRESERVE;
+	}
 }
 
 const char* getButtonName(uint8_t button) {

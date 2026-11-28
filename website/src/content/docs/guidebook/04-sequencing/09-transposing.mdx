@@ -49,3 +49,49 @@ import Unwritten from "../../../../components/guidebook/Unwritten.astro"
 {/* TODO(kate): CHANGELOG.mdx: L287 */}
 
 <Unwritten />
+
+## Transpose selected notes
+
+In a Synth, MIDI or CV Instrument Clip, hold the vertical encoder and tap
+a note start or overlap two pads to enter selection mode. Once active, tap
+note starts to select or deselect them. A pad with multiple starts selects
+them all if any are unselected, or deselects them all if all are selected.
+Tapping an empty pad or a note tail leaves the selection alone.
+
+Hold one pad and press a second to preview a span. Either endpoint can be empty.
+Release either pad to add the notes in the span. The same rules apply when
+entering selection mode and when adding to a selection.
+
+- On the **same row**, the two columns select note starts between them, including
+  both endpoint columns and all pitches, even those above or below the grid.
+- In the **same column**, the two rows select note starts between those pitches,
+  including both endpoint rows, anywhere on the current time page. Scroll to
+  another page and repeat the gesture to add that page's notes.
+
+The OLED previews how many notes the span will add and how many of those are
+offscreen. Shift keeps the same span, whether held or latched. A pad gesture
+also preserves any sticky Shift latch you set beforehand.
+Diagonal pairs leave the selection alone. Selected note starts pulse in their
+original colors. The OLED shows a Note Selection title, a centered count and offscreen status.
+The 7-segment display shows SEL between messages.
+
+Turn the vertical encoder to scroll pitches, even with Shift held or latched.
+Press and turn it to transpose one pitch row per detent. With Shift held or
+latched, press and turn it to transpose one octave per detent. The grid follows
+the moved notes. Releasing the encoder after a turn keeps the session open.
+
+Click the vertical encoder to confirm, or press Back to cancel the session.
+One Undo restores all confirmed edits. Turn the horizontal encoder to page
+through time, or press and turn it to zoom. Both gestures keep the selection
+open with Shift held or latched. Leaving Clip view or starting another edit
+confirms the session.
+
+Tap Learn to copy the selected notes, including offscreen notes. If you have
+only selected notes, copying exits selection mode. If edits are pending,
+copying keeps the session open and copies the notes as they sound now.
+
+Hold Shift and Learn and click the horizontal encoder to paste. A selection copy starts
+at the left edge of the destination and keeps its original timing at any zoom.
+The lowest copied pitch is placed on the bottom visible pitch row.
+Paste replaces notes across the copied phrase's full span, including its gaps.
+The phrase must fit in the destination clip and note rows.

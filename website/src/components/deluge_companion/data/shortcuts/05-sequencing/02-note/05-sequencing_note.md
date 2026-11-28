@@ -503,3 +503,81 @@ hold(SHIFT) + hold(Y) + turn(Y)
 ```shortcut
 hold(SHIFT) + hold(Y) + turn(Y)
 ```
+
+# Select individual notes
+
+#COMMUNITY #CLIP #SYNTH #MIDI #CV
+
+```shortcut
+hold(Y) + press(GRID_LIT)
+```
+
+Hold the encoder and tap a note start to enter selection mode. Once active,
+tap note starts to toggle them directly, including after scrolling.
+
+# Add a time or pitch span to the selection
+
+#COMMUNITY #CLIP #SYNTH #MIDI #CV
+
+```shortcut
+hold(Y) + hold(GRID) + press(GRID)
+```
+
+Hold the encoder to enter selection mode with a span. Once active, pair pads
+directly. On the same row, select starts between the columns across all pitches,
+including offscreen pitches. In the same column, select starts between the pitches
+on the current time page. Either pad can be empty. Release either one to add
+the span. Shift keeps the same scope.
+
+# Transpose selected notes by one row
+
+#COMMUNITY #CLIP #SYNTH #MIDI #CV
+
+```shortcut
+hold(Y) + turn(Y)
+```
+
+While selecting, turn the encoder without pressing it to scroll pitches, even
+with Shift held or latched. Releasing the encoder after transposing keeps the
+selection open.
+
+# Transpose selected notes by one octave
+
+#COMMUNITY #CLIP #SYNTH #MIDI #CV
+
+```shortcut
+hold(SHIFT) + hold(Y) + turn(Y)
+```
+
+# Copy selected notes
+
+#COMMUNITY #CLIP #SYNTH #MIDI #CV
+
+```shortcut
+press(LEARN)
+```
+
+Tap Learn while selecting to copy all selected notes. An untouched selection
+exits after copying. With pending edits, the selection stays open. Hold Shift
+and Learn and click the horizontal encoder to paste at the original timing.
+Pasting replaces the destination span, including gaps in the copied phrase.
+
+# Confirm selection edits
+
+#COMMUNITY #CLIP #SYNTH #MIDI #CV
+
+```shortcut
+press(Y)
+```
+
+Confirm and clear the selection. One Undo restores all edits in the session.
+
+# Cancel selection edits
+
+#COMMUNITY #CLIP #SYNTH #MIDI #CV
+
+```shortcut
+press(BACK)
+```
+
+Restore the state from before the session and clear the selection.

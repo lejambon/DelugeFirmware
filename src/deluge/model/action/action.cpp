@@ -54,7 +54,7 @@ Action::Action(ActionType newActionType) {
 	offset = 0;
 }
 
-EnumStringMap<ActionType, 28> actionTypeMap{
+EnumStringMap<ActionType, 29> actionTypeMap{
     {{{ActionType::MISC, "misc"},
       {ActionType::NOTE_EDIT, "note_edit"},
       {ActionType::NOTE_TAIL_EXTEND, "note_tail_extend"},
@@ -82,7 +82,8 @@ EnumStringMap<ActionType, 28> actionTypeMap{
       {ActionType::EUCLIDEAN_NUM_EVENTS_EDIT, "euclidean_num_events_edit"},
       {ActionType::NOTEROW_ROTATE, "noterow_rotate"},
       {ActionType::NOTEROW_LENGTH_EDIT, "noterow_length_edit"},
-      {ActionType::NOTEROW_HORIZONTAL_SHIFT, "noterow_horizontal_shift"}}}};
+      {ActionType::NOTEROW_HORIZONTAL_SHIFT, "noterow_horizontal_shift"},
+      {ActionType::SELECTION_EDIT, "selection_edit"}}}};
 
 // Call this before the destructor!
 void Action::prepareForDestruction(int32_t whichQueueActionIn, Song* song) {
@@ -131,6 +132,15 @@ Error Action::revert(TimeType time, ModelStack* modelStack) {
 	Consequence* newFirstConsequence = nullptr;
 
 	Error error = Error::NONE;
+	if (type == ActionType::SELECTION_EDIT) {
+		// Expression snapshots may be visited before their note snapshots.
+		for (auto* consequence = firstConsequence; consequence && error == Error::NONE;
+		     consequence = consequence->next) {
+			if (consequence->type == Consequence::NOTE_ARRAY_CHANGE) {
+				error = static_cast<ConsequenceNoteArrayChange*>(consequence)->restoreMissingRow();
+			}
+		}
+	}
 
 	while (thisConsequence) {
 		if (error == Error::NONE) {
@@ -206,14 +216,16 @@ void Action::recordParamChangeIfNotAlreadySnapshotted(ModelStackWithAutoParam co
 	recordParamChangeDefinitely(modelStack, stealData);
 }
 
-void Action::recordParamChangeDefinitely(ModelStackWithAutoParam const* modelStack, bool stealData) {
+bool Action::recordParamChangeDefinitely(ModelStackWithAutoParam const* modelStack, bool stealData) {
 
 	void* consMemory = GeneralMemoryAllocator::get().allocLowSpeed(sizeof(ConsequenceParamChange));
 
 	if (consMemory) {
 		ConsequenceParamChange* newCons = new (consMemory) ConsequenceParamChange(modelStack, stealData);
+		newCons->resolveExpressionRow = type == ActionType::SELECTION_EDIT;
 		addConsequence(newCons);
 	}
+	return consMemory != nullptr;
 }
 
 bool Action::containsConsequenceNoteArrayChange(InstrumentClip* clip, int32_t noteRowId, bool moveToFrontIfFound) {
@@ -248,7 +260,7 @@ Error Action::recordNoteArrayChangeIfNotAlreadySnapshotted(InstrumentClip* clip,
 }
 
 Error Action::recordNoteArrayChangeDefinitely(InstrumentClip* clip, int32_t noteRowId, NoteVector* noteVector,
-                                              bool stealData) {
+                                              bool stealData, bool recreateMissingRow) {
 	void* consMemory = GeneralMemoryAllocator::get().allocLowSpeed(sizeof(ConsequenceNoteArrayChange));
 
 	if (!consMemory) {
@@ -256,7 +268,7 @@ Error Action::recordNoteArrayChangeDefinitely(InstrumentClip* clip, int32_t note
 	}
 
 	ConsequenceNoteArrayChange* newCons =
-	    new (consMemory) ConsequenceNoteArrayChange(clip, noteRowId, noteVector, stealData);
+	    new (consMemory) ConsequenceNoteArrayChange(clip, noteRowId, noteVector, stealData, recreateMissingRow);
 	addConsequence(newCons);
 
 	return Error::NONE; // Though we wouldn't know if there was a RAM error as ConsequenceNoteArrayChange tried to clone

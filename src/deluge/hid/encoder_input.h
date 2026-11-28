@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include "hid/button.h"
 #include <cstdint>
 
 namespace deluge::hid::encoders {
@@ -31,6 +32,9 @@ extern uint32_t timeModEncoderLastTurned[];
 ///                       (used during SD card I/O and audio engine yield paths).
 /// @return true if any encoder produced an action this call.
 bool interpretEncoders(bool skipActioning = false);
+
+// Deliver accumulated vertical detents with the current button state before an input edge changes it.
+ActionResult dispatchPendingVerticalEncoder(bool inCardRoutine);
 
 /// Scheduler task entry point: actions any pending encoder movement, then re-blocks itself so it
 /// won't run again until the encoder IRQ unblocks it.

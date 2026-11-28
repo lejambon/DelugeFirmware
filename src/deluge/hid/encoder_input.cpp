@@ -49,6 +49,26 @@ void interpretEncodersTask() {
 	interpretEncoders(false);
 }
 
+ActionResult dispatchPendingVerticalEncoder(bool inCardRoutine) {
+	if (stemExport.processStarted) {
+		return ActionResult::DEALT_WITH;
+	}
+	int32_t detents = scrollY.take();
+	if (!detents) {
+		return ActionResult::DEALT_WITH;
+	}
+	display::Screensaver::noteActivity();
+	if (Buttons::isShiftButtonPressed() && Buttons::isButtonPressed(button::LEARN)) {
+		PadLEDs::changeDimmerInterval(detents);
+		return ActionResult::DEALT_WITH;
+	}
+	ActionResult result = getCurrentUI()->verticalEncoderAction(detents, inCardRoutine || sdRoutineLock);
+	if (result == ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE) {
+		scrollY.restore(detents);
+	}
+	return result;
+}
+
 bool interpretEncoders(bool skipActioning) {
 	// do not interpret encoders when stem export is underway
 	if (stemExport.processStarted) {
@@ -97,6 +117,13 @@ bool interpretEncoders(bool skipActioning) {
 		if (fe.pending()) {
 			anything = true;
 
+			if (isScrollY) {
+				if (dispatchPendingVerticalEncoder(skipActioning) == ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE) {
+					encodersWaitingForCardRoutineEnd |= (1 << e);
+				}
+				continue;
+			}
+
 			int32_t detentDelta = fe.take();
 
 			// Handlers that take int8_t (tempo, select) get a saturating narrowing cast so that very fast
@@ -113,20 +140,9 @@ bool interpretEncoders(bool skipActioning) {
 				// Actually, after coding this up, I realise I actually have it above stopping the X encoder from even
 				// getting here during the SD routine. Ok so we'll leave it that way, in addition to me having made all
 				// the horizontalEncoderAction() calls SD-routine-safe
-checkResult:
 				if (result == ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE) {
 					encodersWaitingForCardRoutineEnd |= (1 << e);
 					fe.restore(detentDelta); // Put it back for next time
-				}
-				break;
-
-			case 0: // scrollY
-				if (Buttons::isShiftButtonPressed() && Buttons::isButtonPressed(deluge::hid::button::LEARN)) {
-					PadLEDs::changeDimmerInterval(detentDelta);
-				}
-				else {
-					result = getCurrentUI()->verticalEncoderAction(detentDelta, skipActioning);
-					goto checkResult;
 				}
 				break;
 

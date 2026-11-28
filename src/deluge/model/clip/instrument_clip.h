@@ -67,7 +67,7 @@ public:
 	void setPos(ModelStackWithTimelineCounter* modelStack, int32_t newPos,
 	            bool useActualPosForParamManagers = true) override;
 	void replaceMusicalMode(const ScaleChange& changes, ModelStackWithTimelineCounter* modelStack);
-	void seeWhatNotesWithinOctaveArePresent(NoteSet&, MusicalKey);
+	void seeWhatNotesWithinOctaveArePresent(NoteSet&, MusicalKey, bool pruneEmptyRows = true);
 	void transpose(int32_t, ModelStackWithTimelineCounter* modelStack);
 	/// Returns false, changing nothing, if the transpose would leave the playable note range.
 	bool nudgeNotesVertically(int32_t direction, VerticalNudgeType, ModelStackWithTimelineCounter* modelStack);

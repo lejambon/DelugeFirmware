@@ -132,7 +132,10 @@ void TimelineView::displayZoomLevel(bool justPopup) {
 bool horizontalEncoderActionLock = false;
 
 ActionResult TimelineView::horizontalEncoderAction(int32_t offset) {
+	return navigateHorizontally(offset, false);
+}
 
+ActionResult TimelineView::navigateHorizontally(int32_t offset, bool scrollWithShift) {
 	if (sdRoutineLock) {
 		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 	}
@@ -200,9 +203,7 @@ ActionResult TimelineView::horizontalEncoderAction(int32_t offset) {
 
 	// Encoder button not pressed, scroll
 	else if (isNoUIModeActive() || isUIModeActiveExclusively(UI_MODE_AUDITIONING)) {
-		// If shift button not pressed
-		// or it's pressed and you're in note row editor
-		if (!Buttons::isShiftButtonPressed() || inNoteRowEditor) {
+		if (!Buttons::isShiftButtonPressed() || inNoteRowEditor || scrollWithShift) {
 
 			int32_t newXScroll = currentSong->xScroll[navSysId] + offset * currentSong->xZoom[navSysId] * kDisplayWidth;
 

@@ -2926,11 +2926,12 @@ void AutoParam::notifyPingpongOccurred(bool use_float_interpolation) {
 	reverseInterpolationIncrement(use_float_interpolation);
 }
 
-void AutoParam::stealNodes(ModelStackWithAutoParam const* modelStack, int32_t pos, int32_t regionLength,
+bool AutoParam::stealNodes(ModelStackWithAutoParam const* modelStack, int32_t pos, int32_t regionLength,
                            int32_t loopLength, Action* action, StolenParamNodes* stolenNodeRecord) {
 
-	int32_t stopAt = pos + regionLength;
-	int32_t durationAfterWrap = (stopAt - loopLength);
+	int32_t ticksToWrap = loopLength - pos;
+	int32_t stopAt = pos + std::min(regionLength, ticksToWrap);
+	int32_t durationAfterWrap = regionLength - ticksToWrap;
 
 	int32_t searchTerms[2];
 	searchTerms[0] = pos;
@@ -2952,39 +2953,24 @@ void AutoParam::stealNodes(ModelStackWithAutoParam const* modelStack, int32_t po
 
 		if (numNodesToStealTotal) {
 
+			void* memory = GeneralMemoryAllocator::get().allocMaxSpeed(numNodesToStealTotal * sizeof(ParamNode));
+			if (!memory) {
+				return false;
+			}
 			if (action) {
 				action->recordParamChangeIfNotAlreadySnapshotted(modelStack);
 			}
-
-			void* memory = GeneralMemoryAllocator::get().allocMaxSpeed(numNodesToStealTotal * sizeof(ParamNode));
-			if (memory) {
-				ParamNode* stolenNodes = (ParamNode*)memory;
-				stolenNodeRecord->nodes = stolenNodes;
-				stolenNodeRecord->num = numNodesToStealTotal;
-
-				int32_t sourceI = resultingIndexes[0];
-				int32_t stopAtI = resultingIndexes[1];
-				int32_t destI = 0;
-
-goAgain:
-				while (sourceI < stopAtI) {
-					memcpy(&stolenNodes[destI], nodes.getElementAddress(sourceI), sizeof(ParamNode));
-					// stolenNodes[destI] = *(ParamNode*)nodes.getElementAddress(sourceI);
-
-					stolenNodes[destI].pos -= pos;
-					if (stolenNodes[destI].pos < 0) {
-						stolenNodes[destI].pos += loopLength;
-					}
-
-					sourceI++;
-					destI++;
-				}
-
-				if (stopAtI != numNodesToStealAfterWrap) {
-					sourceI = 0;
-					stopAtI = numNodesToStealAfterWrap;
-					goto goAgain;
-				}
+			auto* stolenNodes = static_cast<ParamNode*>(memory);
+			stolenNodeRecord->nodes = stolenNodes;
+			stolenNodeRecord->num = numNodesToStealTotal;
+			for (int32_t i = 0; i < numNodesToStealBeforeWrap; ++i) {
+				stolenNodes[i] = *nodes.getElement(resultingIndexes[0] + i);
+				stolenNodes[i].pos -= pos;
+			}
+			for (int32_t i = 0; i < numNodesToStealAfterWrap; ++i) {
+				ParamNode& node = stolenNodes[numNodesToStealBeforeWrap + i];
+				node = *nodes.getElement(i);
+				node.pos += loopLength - pos;
 			}
 		}
 	}
@@ -2999,9 +2985,10 @@ goAgain:
 	}
 
 	nodes.testSequentiality("E424");
+	return true;
 }
 
-void AutoParam::insertStolenNodes(ModelStackWithAutoParam const* modelStack, int32_t pos, int32_t regionLength,
+bool AutoParam::insertStolenNodes(ModelStackWithAutoParam const* modelStack, int32_t pos, int32_t regionLength,
                                   int32_t loopLength, Action* action, StolenParamNodes* stolenNodeRecord) {
 
 	bool wasAutomatedBefore = isAutomated();
@@ -3013,19 +3000,19 @@ void AutoParam::insertStolenNodes(ModelStackWithAutoParam const* modelStack, int
 	// First, clear the area
 	stealNodes(modelStack, pos, regionLength, loopLength, action);
 
+	bool inserted = true;
 	// This is really inefficient.
 	for (int32_t sourceI = 0; sourceI < stolenNodeRecord->num; sourceI++) {
 		ParamNode* stolenNode = &stolenNodeRecord->nodes[sourceI];
 		if (stolenNode->pos >= regionLength) {
 			break; // If our destination region is shorter than that of the stolen nodes
 		}
-		int32_t destPos = stolenNode->pos + pos;
-		if (destPos >= loopLength) {
-			destPos -= loopLength;
-		}
+		int32_t ticksToWrap = loopLength - pos;
+		int32_t destPos = stolenNode->pos >= ticksToWrap ? stolenNode->pos - ticksToWrap : stolenNode->pos + pos;
 
 		int32_t destI = nodes.insertAtKey(destPos);
 		if (destI == -1) {
+			inserted = false;
 			break;
 		}
 		ParamNode* destNode = (ParamNode*)nodes.getElementAddress(destI);
@@ -3039,6 +3026,7 @@ void AutoParam::insertStolenNodes(ModelStackWithAutoParam const* modelStack, int
 	                                                          isAutomated());
 
 	nodes.testSequentiality("E423");
+	return inserted;
 }
 
 // Disregards a node that's right at pos.

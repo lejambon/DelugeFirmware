@@ -72,9 +72,10 @@ enum class ActionType {
 	NOTEROW_ROTATE,
 	NOTEROW_LENGTH_EDIT,
 	NOTEROW_HORIZONTAL_SHIFT,
+	SELECTION_EDIT,
 };
 
-extern EnumStringMap<ActionType, 28> actionTypeMap;
+extern EnumStringMap<ActionType, 29> actionTypeMap;
 
 class Action {
 public:
@@ -83,11 +84,11 @@ public:
 	Error revert(TimeType time, ModelStack* modelStack);
 	bool containsConsequenceParamChange(ParamCollection* paramCollection, int32_t paramId);
 	void recordParamChangeIfNotAlreadySnapshotted(ModelStackWithAutoParam const* modelStack, bool stealData = false);
-	void recordParamChangeDefinitely(ModelStackWithAutoParam const* modelStack, bool stealData);
+	bool recordParamChangeDefinitely(ModelStackWithAutoParam const* modelStack, bool stealData);
 	Error recordNoteArrayChangeIfNotAlreadySnapshotted(InstrumentClip* clip, int32_t noteRowId, NoteVector* noteVector,
 	                                                   bool stealData, bool moveToFrontIfAlreadySnapshotted = false);
 	Error recordNoteArrayChangeDefinitely(InstrumentClip* clip, int32_t noteRowId, NoteVector* noteVector,
-	                                      bool stealData);
+	                                      bool stealData, bool recreateMissingRow = false);
 	bool containsConsequenceNoteArrayChange(InstrumentClip* clip, int32_t noteRowId, bool moveToFrontIfFound = false);
 	void recordNoteExistenceChange(InstrumentClip* clip, int32_t noteRowId, Note* note, ExistenceChangeType type);
 	void recordNoteChange(InstrumentClip* clip, int32_t noteRowId, Note* note, int32_t lengthAfter,

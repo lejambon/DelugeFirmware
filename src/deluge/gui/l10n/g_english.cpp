@@ -955,6 +955,7 @@ PLACE_SDRAM_DATA Language english{
         {STRING_FOR_MASTER, "Master"},
         {STRING_FOR_FILTERS, "Filters"},
         {STRING_FOR_CANT_TRANSPOSE, "Can't Transpose: No Scale Mode Clips"},
+        {STRING_FOR_NOTE_RANGE_OVERLAP, "Notes overlap"},
         {STRING_FOR_TRANSPOSE_INKEY, "In Key"},
         {STRING_FOR_TRANSPOSE_PIANO, "Piano"},
         {STRING_FOR_TRANSPOSE_CHROMATIC, "Chromatic"},

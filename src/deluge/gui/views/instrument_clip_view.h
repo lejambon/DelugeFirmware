@@ -27,6 +27,8 @@
 #include "modulation/params/param_node.h"
 #include "util/d_string.h"
 #include <span>
+#include <utility>
+#include <vector>
 
 class InstrumentClip;
 class NoteRow;
@@ -73,6 +75,7 @@ class InstrumentClipView final : public ClipView, public InstrumentClipMinder {
 public:
 	InstrumentClipView();
 	bool opened() override;
+	void confirmSelectionEdit();
 	void focusRegained() override;
 	void displayOrLanguageChanged() override;
 
@@ -118,6 +121,7 @@ public:
 	ActionResult verticalEncoderAction(int32_t offset, bool inCardRoutine) override;
 	ActionResult commandTransposeKey(int32_t offset, bool inCardRoutine);
 	void commandTransposeScreen(int32_t offset, bool inOctave);
+	bool transposeNotesInRange(int32_t offset, bool inOctave, int32_t start, int32_t end, bool selectedRange);
 	void commandShiftColour(int32_t offset);
 	ActionResult scrollVertical(int32_t scrollAmount, bool inCardRoutine, bool draggingNoteRow = false,
 	                            ModelStackWithTimelineCounter* modelStack = nullptr);
@@ -234,9 +238,7 @@ public:
 	void pasteAutomation(int32_t whichModEncoder, int32_t navSysId = NAVIGATION_CLIP);
 	// made these public so they can be accessed by the automation clip view
 
-	void renderOLED(deluge::hid::display::oled_canvas::Canvas& canvas) override {
-		InstrumentClipMinder::renderOLED(canvas);
-	}
+	void renderOLED(deluge::hid::display::oled_canvas::Canvas& canvas) override;
 
 	CopiedParamAutomation copiedParamAutomation{};
 	// Sometimes the user will want to hold an audition pad without actually sounding the note, by holding an encoder
@@ -350,8 +352,39 @@ public:
 	void enterDrumCreator(ModelStackWithNoteRow* modelStack, bool doRecording = false);
 
 	ModControllableAudio* getModControllableAudioOrNone() override;
+	bool hasNoteSelection() const { return selectionActive; }
 
 private:
+	int32_t rangeAnchor = -1;
+	int32_t rangeScroll{};
+	uint32_t rangeZoom{};
+	int32_t rangeYScroll{};
+	int32_t rangeAnchorY{};
+	int32_t selectionStartY{};
+	std::array<int32_t, 2> rangePads{-1, -1};
+	std::vector<std::pair<int32_t, int32_t>> selectedRangeNotes;
+	bool selectionActive{};
+	bool selectionEncoderHeld{};
+	bool selectionEncoderUsed{};
+	bool selectionConfirmPending{};
+	uint32_t selectionPressTime{};
+	bool selectionSpanContains(int32_t pitch, int32_t pos);
+	void applySelectionGesture();
+	void showSelectionCount(bool changed = false);
+	void showSelectionSpanPreview();
+	bool selectionLearnTapPending{};
+	uint32_t selectionLearnPressTime{};
+	void copySelectedNotes();
+	void pasteSelectedNotes(bool overwriteExisting, bool selectedDrumOnly);
+	size_t countOffscreenSelection();
+	void toggleRangeNote(int32_t x, int32_t y);
+	void setRangeViewport();
+	void finishSelectionEdit(Action* action);
+	void cancelSelectionEdit();
+
+	void clearNoteRange();
+	void validateNoteRangeViewport();
+
 	bool doneAnyNudgingSinceFirstEditPadPress{};
 	bool offsettingNudgeNumberDisplay{};
 
@@ -401,6 +434,7 @@ private:
 	void deleteCopiedNoteRows();
 	CopiedNoteRow* firstCopiedNoteRow;
 	int32_t copiedScreenWidth{};
+	bool copiedSelectionTiming{};
 	ScaleType copiedScaleType{};
 	int16_t copiedYNoteOfBottomRow{};
 

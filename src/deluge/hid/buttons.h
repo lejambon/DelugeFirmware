@@ -31,6 +31,7 @@ bool isShiftButtonPressed();
 bool isShiftStuck();
 void noPressesHappening(bool inCardRoutine);
 void ignoreCurrentShiftForSticky();
+void preserveStickyShiftOnRelease();
 const char* getButtonName(deluge::hid::Button b);
 
 /**

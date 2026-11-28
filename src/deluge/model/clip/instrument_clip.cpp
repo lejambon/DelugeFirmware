@@ -1293,7 +1293,8 @@ void InstrumentClip::noteRemovedFromMode(int32_t yNoteWithinOctave, Song* song) 
 	}
 }
 
-void InstrumentClip::seeWhatNotesWithinOctaveArePresent(NoteSet& notesWithinOctavePresent, MusicalKey key) {
+void InstrumentClip::seeWhatNotesWithinOctaveArePresent(NoteSet& notesWithinOctavePresent, MusicalKey key,
+                                                        bool pruneEmptyRows) {
 	for (int32_t i = 0; i < noteRows.getNumElements();) {
 		NoteRow* thisNoteRow = noteRows.getElement(i);
 
@@ -1303,8 +1304,11 @@ void InstrumentClip::seeWhatNotesWithinOctaveArePresent(NoteSet& notesWithinOcta
 		}
 
 		// If this NoteRow has no notes, delete it, otherwise we'll have problems as the musical mode is changed
-		else {
+		else if (pruneEmptyRows) {
 			noteRows.deleteNoteRowAtIndex(i);
+		}
+		else {
+			++i;
 		}
 	}
 }

@@ -73,6 +73,9 @@ public:
 
 	[[nodiscard]] bool inTripletsView() const;
 
+protected:
+	ActionResult navigateHorizontally(int32_t offset, bool scrollWithShift);
+
 private:
 	/// Used when scrolling horizontally to briefly catch on clip's max zoom
 	uint32_t delayHorizontalZoomUntil = 0;
