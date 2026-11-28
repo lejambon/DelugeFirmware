@@ -206,7 +206,7 @@ void Action::recordParamChangeIfNotAlreadySnapshotted(ModelStackWithAutoParam co
 	recordParamChangeDefinitely(modelStack, stealData);
 }
 
-void Action::recordParamChangeDefinitely(ModelStackWithAutoParam const* modelStack, bool stealData) {
+bool Action::recordParamChangeDefinitely(ModelStackWithAutoParam const* modelStack, bool stealData) {
 
 	void* consMemory = GeneralMemoryAllocator::get().allocLowSpeed(sizeof(ConsequenceParamChange));
 
@@ -214,6 +214,7 @@ void Action::recordParamChangeDefinitely(ModelStackWithAutoParam const* modelSta
 		ConsequenceParamChange* newCons = new (consMemory) ConsequenceParamChange(modelStack, stealData);
 		addConsequence(newCons);
 	}
+	return consMemory != nullptr;
 }
 
 bool Action::containsConsequenceNoteArrayChange(InstrumentClip* clip, int32_t noteRowId, bool moveToFrontIfFound) {

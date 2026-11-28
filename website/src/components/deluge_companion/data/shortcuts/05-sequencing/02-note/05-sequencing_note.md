@@ -503,3 +503,15 @@ hold(SHIFT) + hold(Y) + turn(Y)
 ```shortcut
 hold(SHIFT) + hold(Y) + turn(Y)
 ```
+
+# Reverse a time span
+
+#COMMUNITY #CLIP #SYNTH #KIT #MIDI #CV
+
+```shortcut
+hold(X) + hold(GRID) + press(GRID)
+```
+
+Hold the first endpoint pad and press
+a second pad in a different column to reverse the span immediately. Release
+the horizontal encoder before using Undo.

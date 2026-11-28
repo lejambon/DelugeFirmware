@@ -83,7 +83,7 @@ public:
 	Error revert(TimeType time, ModelStack* modelStack);
 	bool containsConsequenceParamChange(ParamCollection* paramCollection, int32_t paramId);
 	void recordParamChangeIfNotAlreadySnapshotted(ModelStackWithAutoParam const* modelStack, bool stealData = false);
-	void recordParamChangeDefinitely(ModelStackWithAutoParam const* modelStack, bool stealData);
+	bool recordParamChangeDefinitely(ModelStackWithAutoParam const* modelStack, bool stealData);
 	Error recordNoteArrayChangeIfNotAlreadySnapshotted(InstrumentClip* clip, int32_t noteRowId, NoteVector* noteVector,
 	                                                   bool stealData, bool moveToFrontIfAlreadySnapshotted = false);
 	Error recordNoteArrayChangeDefinitely(InstrumentClip* clip, int32_t noteRowId, NoteVector* noteVector,

@@ -1051,6 +1051,7 @@ enum class String : size_t {
 	STRING_FOR_FILTERS,
 
 	STRING_FOR_CANT_TRANSPOSE,
+	STRING_FOR_NOTE_RANGE_EDGE,
 
 	// strings for MIDI transpose
 	STRING_FOR_TRANSPOSE_INKEY,

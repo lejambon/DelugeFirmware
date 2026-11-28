@@ -352,6 +352,17 @@ public:
 	ModControllableAudio* getModControllableAudioOrNone() override;
 
 private:
+	bool reverseButtonArmed{};
+	bool reverseGestureConsumed{};
+	int32_t reverseStart = -1;
+	int32_t reverseEnd = -1;
+	int32_t reverseFirstVelocity{};
+	uint32_t reverseFirstPressTime{};
+	std::array<int32_t, 2> reversePads{-1, -1};
+	void cancelReverseGesture();
+	void dispatchDeferredReversePad(bool releasePad);
+	bool reverseNoteRange();
+
 	bool doneAnyNudgingSinceFirstEditPadPress{};
 	bool offsettingNudgeNumberDisplay{};
 
