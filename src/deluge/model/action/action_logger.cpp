@@ -240,6 +240,10 @@ Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addT
 
 		newAction->view = getRootUI();
 		newAction->currentClip = getCurrentClip();
+		if (newAction->view == &instrumentClipView && newAction->currentClip) {
+			newAction->clipInstanceStart = currentSong->lastClipInstanceEnteredStartPos;
+			newAction->ghostFocusPosition = instrumentClipView.getGhostFocusPosition();
+		}
 	}
 
 	updateAction(newAction);
@@ -651,6 +655,12 @@ otherOption:
 	}
 
 currentClipSwitchedOver:
+
+	if (doNavigation && action->view == &instrumentClipView && action->currentClip
+	    && getCurrentClip() == action->currentClip) {
+		currentSong->lastClipInstanceEnteredStartPos = action->clipInstanceStart;
+		instrumentClipView.restoreGhostFocusPosition(action->ghostFocusPosition);
+	}
 
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	ModelStack* modelStack = setupModelStackWithSong(modelStackMemory, currentSong);

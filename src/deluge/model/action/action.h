@@ -18,6 +18,7 @@
 #pragma once
 
 #include "definitions_cxx.hpp"
+#include "gui/views/composition_timing.h"
 #include "model/scale/note_set.h"
 #include "util/container/enum_to_string_map.hpp"
 
@@ -130,6 +131,8 @@ public:
 	RootUI* view;
 
 	Clip* currentClip; // Watch out - this might get set to NULL
+	int32_t clipInstanceStart = -1;
+	deluge::gui::composition::GhostFocusPosition ghostFocusPosition{};
 
 	int32_t posToClearArrangementFrom;
 

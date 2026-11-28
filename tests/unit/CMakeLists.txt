@@ -83,6 +83,7 @@ add_executable(UnitTests
         scale_tests.cpp
         value_scaling_tests.cpp
         clip_iterator_tests.cpp
+        composition_timing_tests.cpp
         function_tests.cpp
         volume_param_gain_tests.cpp
         db_shift_tests.cpp

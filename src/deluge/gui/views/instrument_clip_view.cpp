@@ -55,6 +55,7 @@
 #include "model/action/action.h"
 #include "model/action/action_logger.h"
 #include "model/clip/clip.h"
+#include "model/clip/clip_instance.h"
 #include "model/clip/instrument_clip.h"
 #include "model/consequence/consequence_instrument_clip_multiply.h"
 #include "model/consequence/consequence_note_array_change.h"
@@ -342,6 +343,30 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 		        || (b == BACK && selectionActive))) {
 			clearNoteRange();
 		}
+	}
+
+	if (b == SELECT_ENC && (!on && ghostSelectPressed)) {
+		ghostSelectPressed = false;
+		return ActionResult::DEALT_WITH;
+	}
+	if (b == SELECT_ENC && on && getCurrentUI() == this && isNoUIModeActive()
+	    && Buttons::isButtonPressed(CROSS_SCREEN_EDIT)
+	    && (getCurrentOutputType() == OutputType::SYNTH || getCurrentOutputType() == OutputType::MIDI_OUT)) {
+		if (inCardRoutine || sdRoutineLock) {
+			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+		}
+		ghostSelectPressed = true;
+		syncGhostFocus();
+		currentSong->showGhostNotes = !currentSong->showGhostNotes;
+		if (currentSong->showGhostNotes && ghostEntryPosition >= 0) {
+			setGhostFocusPosition(ghostEntryPosition);
+			ghostEntryPosition = -1;
+		}
+		bool enabled = currentSong->showGhostNotes;
+		display->displayPopup(display->haveOLED() ? (enabled ? "Ghost notes on" : "Ghost notes off")
+		                                          : (enabled ? "GHST" : "OFF"));
+		uiNeedsRendering(this);
+		return ActionResult::DEALT_WITH;
 	}
 
 	maybeStartShortcutOverview(b, on);
@@ -1973,6 +1998,15 @@ bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
 }
 
 void InstrumentClipView::selectEncoderAction(int8_t offset) {
+	if (getCurrentUI() == this && isNoUIModeActive() && currentSong->showGhostNotes
+	    && Buttons::isButtonPressed(deluge::hid::button::CROSS_SCREEN_EDIT)
+	    && (getCurrentOutputType() == OutputType::SYNTH || getCurrentOutputType() == OutputType::MIDI_OUT)) {
+		Buttons::considerCrossScreenReleaseForCrossScreenMode = false;
+		if (!sdRoutineLock && playbackHandler.recording == RecordingMode::OFF) {
+			switchGhostFocus(offset);
+		}
+		return;
+	}
 
 	exitedShortcutOverview = true;
 	uiNeedsRendering(this);
@@ -8865,6 +8899,10 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
 				}
 			}
 		}
+	}
+
+	if (getCurrentUI() == this && currentSong->showGhostNotes) {
+		renderGhostNotes(whichRows, image, occupancyMask);
 	}
 	PadLEDs::renderingLock = false;
 

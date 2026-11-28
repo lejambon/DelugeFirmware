@@ -239,6 +239,7 @@ public:
 	uint8_t sectionToReturnToAfterSongEnd;
 
 	bool wasLastInArrangementEditor;
+	bool showGhostNotes = false;
 	int32_t lastClipInstanceEnteredStartPos; // -1 means we are not "inside" an arrangement. While we're in the
 	                                         // ArrangementEditor, it's 0
 
