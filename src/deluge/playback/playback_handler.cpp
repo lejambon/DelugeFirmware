@@ -404,6 +404,9 @@ void PlaybackHandler::setupPlaybackUsingInternalClock(int32_t buttonPressLatency
 	// position this is good even for cross screen playback since the last cursor position isn't visible
 	else if (startFromCurrentScreen) {
 		newPos = currentSong->xScroll[navSys];
+		if (rootUI == &instrumentClipView && currentPlaybackMode == &arrangement) {
+			newPos = instrumentClipView.ghostNotesArrangerPlaybackOffset(newPos);
+		}
 	}
 
 	// See if we're gonna do a tempoless record

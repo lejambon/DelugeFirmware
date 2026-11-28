@@ -194,6 +194,8 @@ public:
 	void drawDrumName(Drum* drum, bool justPopUp = false);
 	void notifyPlaybackBegun() override;
 	void openedInBackground();
+	void setGhostNotesArrangerEntry(int32_t start, int32_t length, int32_t position);
+	int32_t ghostNotesArrangerPlaybackOffset(int32_t localScroll);
 	bool renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
 	                    uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], bool drawUndefinedArea = true) override;
 	void performActualRender(uint32_t whichRows, RGB* image, uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth],
@@ -352,6 +354,19 @@ public:
 	ModControllableAudio* getModControllableAudioOrNone() override;
 
 private:
+	InstrumentClip* ghostFocusClip = nullptr;
+	int32_t ghostInstanceStart = -1;
+	int32_t ghostEntryPosition = -1;
+	int32_t ghostLoopStart = 0;
+	int32_t ghostReferenceColumn = 0;
+	int32_t ghostReferenceOffset = 0;
+	bool ghostSelectPressed = false;
+
+	void syncGhostFocus();
+	void setGhostFocusPosition(int32_t position);
+	void switchGhostFocus(int8_t offset);
+	void renderGhostNotes(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
+	                      uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]);
 	bool doneAnyNudgingSinceFirstEditPadPress{};
 	bool offsettingNudgeNumberDisplay{};
 

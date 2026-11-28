@@ -195,6 +195,7 @@ void SessionView::focusRegained() {
 	setLedStates();
 
 	currentSong->lastClipInstanceEnteredStartPos = -1;
+	instrumentClipView.setGhostNotesArrangerEntry(-1, 0, -1);
 
 	// initiate pulsing of selected clip if you're in grid view
 	// but only if it's not already running (which is the case when coming back from clip settings menus)
@@ -211,6 +212,19 @@ ActionResult SessionView::buttonAction(deluge::hid::Button b, bool on, bool inCa
 	// when stem export process has started,
 	// do not action anybutton presses except BACK to cancel the process
 	if (b != BACK && stemExport.processStarted) {
+		return ActionResult::DEALT_WITH;
+	}
+
+	if (b == SESSION_VIEW && on && getRootUI() == this && currentUIMode == UI_MODE_HOLDING_SECTION_PAD
+	    && !Buttons::isShiftButtonPressed()
+	    && (currentSong->sessionLayout == SessionLayoutTypeRows || gridModeActive == SessionGridModeEdit)) {
+		if (inCardRoutine || sdRoutineLock) {
+			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+		}
+		exitUIMode(UI_MODE_HOLDING_SECTION_PAD);
+		performActionOnSectionPadRelease = false;
+		uiTimerManager.unsetTimer(TimerName::UI_SPECIFIC);
+		arrangerView.beginSectionPlacement(sectionPressed);
 		return ActionResult::DEALT_WITH;
 	}
 

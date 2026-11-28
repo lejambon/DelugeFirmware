@@ -39,6 +39,7 @@ public:
 	ArrangerView();
 	bool opened() override;
 	void focusRegained() override;
+	void beginSectionPlacement(uint8_t section);
 	ActionResult padAction(int32_t x, int32_t y, int32_t velocity) override;
 	ActionResult handleEditPadAction(int32_t x, int32_t y, int32_t velocity);
 	ActionResult handleStatusPadAction(int32_t y, int32_t velocity, UI* ui);
@@ -129,6 +130,15 @@ public:
 	void requestRendering(UI* ui, uint32_t whichMainRows = 0xFFFFFFFF, uint32_t whichSideRows = 0xFFFFFFFF);
 
 private:
+	int32_t sectionToPlace = -1;
+	int32_t sectionPlacementStart = -1;
+	int32_t sectionPlacementLength = 0;
+
+	void showSectionPlacement(bool showLength = false);
+	void commitSectionPlacement();
+	void endSectionPlacement();
+	void renderSectionPlacement(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
+	                            uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]);
 	void changeOutputType(OutputType newOutputType);
 	void moveClipToSession();
 	void auditionPadAction(bool on, int32_t y, UI* ui);
