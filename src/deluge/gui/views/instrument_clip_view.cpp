@@ -1998,11 +1998,13 @@ bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
 }
 
 void InstrumentClipView::selectEncoderAction(int8_t offset) {
-	if (getCurrentUI() == this && isNoUIModeActive() && currentSong->showGhostNotes
-	    && Buttons::isButtonPressed(deluge::hid::button::CROSS_SCREEN_EDIT)
+	if (getCurrentUI() == this && isNoUIModeActive() && Buttons::isButtonPressed(deluge::hid::button::CROSS_SCREEN_EDIT)
 	    && (getCurrentOutputType() == OutputType::SYNTH || getCurrentOutputType() == OutputType::MIDI_OUT)) {
 		Buttons::considerCrossScreenReleaseForCrossScreenMode = false;
-		if (!sdRoutineLock && playbackHandler.recording == RecordingMode::OFF) {
+		if (!currentSong->showGhostNotes) {
+			display->displayPopup(display->haveOLED() ? "Ghost notes off" : "OFF");
+		}
+		else if (!sdRoutineLock && playbackHandler.recording == RecordingMode::OFF) {
 			switchGhostFocus(offset);
 		}
 		return;
