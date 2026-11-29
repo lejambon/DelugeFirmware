@@ -435,6 +435,7 @@ private:
 	CopiedNoteRow* firstCopiedNoteRow;
 	int32_t copiedScreenWidth{};
 	bool copiedSelectionTiming{};
+	int32_t copiedSelectionStart{};
 	ScaleType copiedScaleType{};
 	int16_t copiedYNoteOfBottomRow{};
 

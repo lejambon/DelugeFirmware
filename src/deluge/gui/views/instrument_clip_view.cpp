@@ -1446,17 +1446,19 @@ void InstrumentClipView::copySelectedNotes() {
 	firstCopiedNoteRow = clipboard;
 	cleanup.disable();
 	copiedSelectionTiming = true;
+	copiedSelectionStart = firstPos;
 	copiedScreenWidth = span;
 	copiedYNoteOfBottomRow = bottom;
 	copiedScaleType = clip->getScaleType();
 
-	char cue[28];
+	char cue[40];
 	auto count = static_cast<unsigned>(selectedRangeNotes.size());
 	auto* action = actionLogger.firstAction[BEFORE];
 	if (!action || action->type != ActionType::SELECTION_EDIT || !action->openForAdditions) {
 		clearNoteRange();
 	}
-	snprintf(cue, sizeof(cue), display->haveOLED() ? "Copied %u %s" : "COPY", count, count == 1 ? "note" : "notes");
+	snprintf(cue, sizeof(cue), display->haveOLED() ? "Copied %u %s in place" : "INPL", count,
+	         count == 1 ? "note" : "notes");
 	display->displayPopup(cue);
 }
 
@@ -6725,27 +6727,33 @@ static bool snapshotNoteRangeRow(Action* action, InstrumentClip* clip, NoteRow* 
 
 void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selectedDrumOnly) {
 	auto* clip = getCurrentInstrumentClip();
-	int32_t start = getPosFromSquare(0);
+	bool kit = clip->output->type == OutputType::KIT;
+	int32_t start = kit ? getPosFromSquare(0) : copiedSelectionStart;
 	auto doesNotFit = [&] { display->displayPopup(display->haveOLED() ? "Notes don't fit" : "FIT"); };
 	if (start < 0 || copiedScreenWidth > clip->loopLength - start) {
 		doesNotFit();
 		return;
 	}
 	int32_t end = start + copiedScreenWidth;
-	bool kit = clip->output->type == OutputType::KIT;
-	bool preservePitch = !kit && copiedScaleType != clip->getScaleType();
-	int32_t bottom = kit ? clip->yScroll : clip->getYNoteFromYDisplay(0, currentSong);
+	const auto overlapsCopied = [start](const CopiedNoteRow& copy, const Note& existing, int32_t loopLength) {
+		const auto intersects = [&](int64_t left, int64_t right) {
+			const auto* next = std::lower_bound(
+			    copy.notes, copy.notes + copy.numNotes, left - start,
+			    [](const Note& note, int64_t tick) { return static_cast<int64_t>(note.pos) + note.length <= tick; });
+			return next != copy.notes + copy.numNotes && static_cast<int64_t>(start) + next->pos < right;
+		};
+		int64_t end = static_cast<int64_t>(existing.pos) + existing.length;
+		return intersects(existing.pos, end) || (end > loopLength && intersects(0, end - loopLength));
+	};
 	auto destinationId = [&](const CopiedNoteRow* row) -> int32_t {
 		if (kit) {
 			return selectedDrumOnly ? getCurrentKit()->getDrumIndex(getCurrentKit()->selectedDrum)
-			                        : bottom + row->yDisplay;
+			                        : clip->yScroll + row->yDisplay;
 		}
-		return preservePitch ? bottom + row->yNote - copiedYNoteOfBottomRow
-		                     : clip->getYNoteFromYDisplay(row->yDisplay, currentSong);
+		return row->yNote;
 	};
 	char memory[MODEL_STACK_MAX_SIZE];
 	auto* model = currentSong->setupModelStackWithCurrentClip(memory);
-	bool scaleNeedsUpdate = false;
 	std::vector<int32_t> missingRows;
 	try {
 		for (auto* copy = firstCopiedNoteRow; copy; copy = copy->next) {
@@ -6759,10 +6767,22 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 				doesNotFit();
 				return;
 			}
+			if (!kit && !currentSong->isYNoteAllowed(id, clip->inScaleMode)) {
+				display->displayPopup(display->haveOLED() ? "Pitch outside scale" : "SCALE");
+				return;
+			}
+			if (!kit && row && !overwriteExisting) {
+				int32_t length = model->addNoteRow(id, row)->getLoopLength();
+				for (int32_t index = 0; index < row->notes.getNumElements(); ++index) {
+					if (overlapsCopied(*copy, *row->notes.getElement(index), length)) {
+						display->displayPopup(display->haveOLED() ? "Notes overlap" : "OVLP");
+						return;
+					}
+				}
+			}
 			if (!kit && !row) {
 				missingRows.push_back(id);
 			}
-			scaleNeedsUpdate |= !kit && !currentSong->isYNoteAllowed(id, clip->inScaleMode);
 		}
 	} catch (deluge::exception) {
 		display->displayError(Error::INSUFFICIENT_RAM);
@@ -6790,15 +6810,13 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 			display->displayError(error);
 		}
 	};
-	// Delay scale recalculation until the note edit succeeds. The scale
-	// change can also adjust other clips' pitch viewports.
 	for (int32_t id : missingRows) {
 		if (!clip->getNoteRowForYNote(id) && !clip->noteRows.insertNoteRowAtY(id, nullptr)) {
 			rollback(Error::INSUFFICIENT_RAM);
 			return;
 		}
 	}
-	if (overwriteExisting) {
+	if (kit && overwriteExisting) {
 		for (int32_t i = 0; i < clip->getNumNoteRows(); ++i) {
 			auto* row = clip->noteRows.getElement(i);
 			int32_t id = clip->getNoteRowId(row, i);
@@ -6829,6 +6847,14 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 			rollback(Error::INSUFFICIENT_RAM);
 			return;
 		}
+		if (!kit && overwriteExisting) {
+			int32_t length = stack->getLoopLength();
+			for (int32_t index = row->notes.getNumElements() - 1; index >= 0; --index) {
+				if (overlapsCopied(*copy, *row->notes.getElement(index), length)) {
+					row->notes.deleteAtIndex(index);
+				}
+			}
+		}
 		for (int32_t i = 0; i < copy->numNotes; ++i) {
 			const Note& note = copy->notes[i];
 			int32_t pos = start + note.pos;
@@ -6845,16 +6871,13 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 			inserted->setLift(note.lift);
 		}
 	}
-	if (scaleNeedsUpdate) {
-		currentSong->setRootNote(currentSong->key.rootNote, nullptr, false);
-	}
 	actionLogger.updateAction(action);
 	actionLogger.deleteLog(AFTER);
 	actionLogger.closeAction(ActionType::NOTES_PASTE);
 	clip->expectEvent();
 	recalculateColours();
 	uiNeedsRendering(this);
-	display->displayPopup(display->haveOLED() ? "Notes pasted" : "PAST");
+	display->displayPopup(display->haveOLED() ? (kit ? "Notes pasted" : "Pasted in place") : (kit ? "PAST" : "INPL"));
 }
 
 static bool snapshotRangeExpression(Action* action, ModelStackWithAutoParam* paramStack) {
