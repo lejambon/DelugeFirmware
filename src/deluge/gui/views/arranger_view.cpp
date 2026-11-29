@@ -3215,14 +3215,18 @@ static const uint32_t autoScrollUIModes[] = {UI_MODE_HOLDING_HORIZONTAL_ENCODER_
                                              UI_MODE_STEM_EXPORT, 0};
 
 void ArrangerView::startGhostReturnCue(int32_t start, int32_t end, Output* output) {
+	int32_t left = getPosFromSquare(0);
+	int32_t right = getPosFromSquare(kDisplayWidth);
+	ghostReturnCueLevel = deluge::gui::composition::timeRangesOverlap(start, end, left, right) ? 16 : 0;
+	if (ghostReturnCueLevel && end - start < static_cast<int32_t>(currentSong->xZoom[NAVIGATION_ARRANGEMENT])) {
+		// A sub-pad range may straddle a boundary. Cue the pad nearest its center.
+		start = std::clamp(start + (end - start) / 2, left, right - 1);
+		end = start + 1;
+	}
 	ghostReturnCueStart = start;
 	ghostReturnCueEnd = end;
 	ghostReturnCueOutput = output;
 	ghostReturnCueTime = AudioEngine::audioSampleTimer;
-	ghostReturnCueLevel =
-	    deluge::gui::composition::timeRangesOverlap(start, end, getPosFromSquare(0), getPosFromSquare(kDisplayWidth))
-	        ? 16
-	        : 0;
 	uiNeedsRendering(this);
 }
 
