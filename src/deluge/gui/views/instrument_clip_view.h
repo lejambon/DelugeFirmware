@@ -423,6 +423,7 @@ private:
 	int32_t ghostPageOffset(int32_t column) const;
 	int32_t ghostPageEnd() const;
 	bool ghostPadEditable(int32_t x, int32_t y);
+	bool ghostWholePageEditable();
 	bool navigateGhostPage(int32_t offset);
 	void prepareGhostPage();
 	void updateGhostPageFocus(ClipInstance& instance, int32_t loopStart);
