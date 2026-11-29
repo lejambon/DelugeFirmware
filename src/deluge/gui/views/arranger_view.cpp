@@ -1844,14 +1844,20 @@ void ArrangerView::transitionToClipView(ClipInstance* clipInstance) {
 
 	currentSong->lastClipInstanceEnteredStartPos = clipInstance->pos;
 
+	const bool isInstrument = clip->type == ClipType::INSTRUMENT;
+	const bool onKeyboardScreen = isInstrument && static_cast<InstrumentClip*>(clip)->onKeyboardScreen;
+	const bool showPlacementWithGhostNotes =
+	    currentSong->areGhostNotesVisible() && isInstrument
+	    && (clip->output->type == OutputType::SYNTH || clip->output->type == OutputType::MIDI_OUT);
+
 	uint32_t xZoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
-	int32_t visibleLength =
-	    currentSong->areGhostNotesVisible() && clip->type == ClipType::INSTRUMENT
-	            && (clip->output->type == OutputType::SYNTH || clip->output->type == OutputType::MIDI_OUT)
-	        ? clipInstance->length
-	        : clip->loopLength;
+	int32_t visibleLength = showPlacementWithGhostNotes ? clipInstance->length : clip->loopLength;
 	while ((xZoom >> 1) * kDisplayWidth >= visibleLength) {
 		xZoom >>= 1;
+	}
+	if (showPlacementWithGhostNotes && !onKeyboardScreen && !clip->onAutomationClipView) {
+		// Use the final zoom when choosing the ghost page, before the transition calls zoomToMax().
+		xZoom = std::min<uint32_t>(xZoom, clip->getMaxZoom());
 	}
 	currentSong->xZoom[NAVIGATION_CLIP] = xZoom;
 
@@ -1874,14 +1880,12 @@ void ArrangerView::transitionToClipView(ClipInstance* clipInstance) {
 		currentSong->xScroll[NAVIGATION_CLIP] = newScroll;
 	}
 
-	if (clip->type == ClipType::INSTRUMENT) {
+	if (isInstrument) {
 		instrumentClipView.setGhostNotesArrangerEntry(clipInstance->pos, clipInstance->length,
 		                                              getPosFromSquare(xPressed));
 	}
 
 	currentUIMode = UI_MODE_EXPLODE_ANIMATION;
-
-	bool onKeyboardScreen = ((clip->type == ClipType::INSTRUMENT) && ((InstrumentClip*)clip)->onKeyboardScreen);
 
 	// when transitioning back to clip, if keyboard view is enabled, it takes precedent
 	// over automation and instrument clip views.
