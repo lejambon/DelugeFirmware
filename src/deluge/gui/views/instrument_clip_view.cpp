@@ -1149,7 +1149,9 @@ void InstrumentClipView::copyAutomation(int32_t whichModEncoder, int32_t navSysI
 }
 
 void InstrumentClipView::copyNotes(Serializer* writer, bool selectedDrumOnly) {
-	if (!ghostWholePageEditable()) {
+	const int32_t startPos = getPosFromSquare(0);
+	const int32_t endPos = getPosFromSquare(kDisplayWidth);
+	if (!ghostPageIntervalEditable(startPos, endPos) || (inGhostPage() && !ghostCopyRowsEditable(startPos, endPos))) {
 		return;
 	}
 
@@ -1161,9 +1163,6 @@ void InstrumentClipView::copyNotes(Serializer* writer, bool selectedDrumOnly) {
 
 	// Clear out previously copied stuff
 	deleteCopiedNoteRows();
-
-	int32_t startPos = getPosFromSquare(0);
-	int32_t endPos = getPosFromSquare(kDisplayWidth);
 
 	copiedScreenWidth = endPos - startPos;
 	if (copiedScreenWidth == 0) {
@@ -1209,7 +1208,7 @@ void InstrumentClipView::copyNotes(Serializer* writer, bool selectedDrumOnly) {
 			noteRowYDisplay = yVisual - getCurrentInstrumentClip()->yScroll;
 		}
 		if (isFilteredCopy) {
-			if (!auditionPadIsPressed[noteRowYDisplay])
+			if (noteRowYDisplay < 0 || noteRowYDisplay >= kDisplayHeight || !auditionPadIsPressed[noteRowYDisplay])
 				continue;
 		}
 		if (getCurrentOutputType() == OutputType::KIT && thisNoteRow->drum != getCurrentKit()->selectedDrum
@@ -1426,10 +1425,6 @@ void InstrumentClipView::pasteNotes(bool overwriteExisting, bool pasteFromFile, 
 		return;
 	}
 
-	if (!ghostWholePageEditable()) {
-		return;
-	}
-
 	if (false) {
 ramError:
 		display->displayError(Error::INSUFFICIENT_RAM);
@@ -1447,6 +1442,29 @@ ramError:
 	ScaleType pastedScaleType = getCurrentInstrumentClip()->getScaleType();
 
 	float scaleFactor = (float)pastedScreenWidth / (uint32_t)copiedScreenWidth;
+
+	// Keep the same pitch mapping for validation and paste.
+	const bool preserveScale = copiedScaleType != ScaleType::KIT && copiedScaleType != pastedScaleType;
+	auto destinationPitch = [&](const CopiedNoteRow& row) {
+		auto* clip = getCurrentInstrumentClip();
+		return preserveScale ? clip->getYNoteFromYDisplay(0, currentSong) + row.yNote - copiedYNoteOfBottomRow
+		                     : clip->getYNoteFromYDisplay(row.yDisplay, currentSong);
+	};
+	if (inGhostPage()) {
+		if (noScaling) {
+			showGhostSourceOnly();
+			return;
+		}
+		if (!ghostPageIntervalEditable(startPos, endPos)
+		    || (overwriteExisting && !selectedDrumOnly && !ghostOverwriteRowsEditable(startPos, endPos))) {
+			return;
+		}
+		for (auto* row = firstCopiedNoteRow; row; row = row->next) {
+			if (!requireGhostSourceEdit(destinationPitch(*row), startPos, endPos)) {
+				return;
+			}
+		}
+	}
 
 	if (noScaling) {
 		scaleFactor = 1;
@@ -1519,21 +1537,9 @@ ramError:
 	// Non-kit
 	else {
 
-		// If neither the source nor the destination was a kit Clip, and one had a scale and the other didn't, we want
-		// to preserve some scale information which we otherwise wouldn't
-		bool shouldPreserveScale = (copiedScaleType != ScaleType::KIT && copiedScaleType != pastedScaleType);
-
 		for (CopiedNoteRow* thisCopiedNoteRow = firstCopiedNoteRow; thisCopiedNoteRow;
 		     thisCopiedNoteRow = thisCopiedNoteRow->next) {
-			int32_t yNote;
-
-			if (shouldPreserveScale) {
-				yNote = getCurrentInstrumentClip()->getYNoteFromYDisplay(0, currentSong) + thisCopiedNoteRow->yNote
-				        - copiedYNoteOfBottomRow;
-			}
-			else {
-				yNote = getCurrentInstrumentClip()->getYNoteFromYDisplay(thisCopiedNoteRow->yDisplay, currentSong);
-			}
+			int32_t yNote = destinationPitch(*thisCopiedNoteRow);
 
 			ModelStackWithNoteRow* modelStackWithNoteRow =
 			    getCurrentInstrumentClip()->getOrCreateNoteRowForYNote(yNote, modelStack, action, nullptr);
@@ -6541,9 +6547,6 @@ ActionResult InstrumentClipView::commandTransposeKey(int32_t offset, bool inCard
 }
 
 void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
-	if (!ghostWholePageEditable()) {
-		return;
-	}
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
 	InstrumentClip* clip = getCurrentInstrumentClip();
@@ -6551,8 +6554,12 @@ void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
 	// Calculate horizontal bounds of current screen
 	int32_t xScroll = currentSong->xScroll[NAVIGATION_CLIP];
 	uint32_t xZoom = currentSong->xZoom[NAVIGATION_CLIP];
-	int32_t screenStartPos = xScroll;
-	int32_t screenEndPos = xScroll + (xZoom * kDisplayWidth);
+	const bool projected = inGhostPage();
+	int32_t screenStartPos = projected ? getPosFromSquare(0) : xScroll;
+	int32_t screenEndPos = projected ? getPosFromSquare(kDisplayWidth) : xScroll + (xZoom * kDisplayWidth);
+	if (!ghostPageIntervalEditable(screenStartPos, screenEndPos)) {
+		return;
+	}
 
 	auto num_note_rows = clip->getNumNoteRows();
 
@@ -6580,6 +6587,20 @@ void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
 		int32_t destYNote = currentSong->incrementYNoteInKey(currentYNote, offset, inOctave, clip->inScaleMode);
 		if (destYNote == currentYNote) {
 			continue;
+		}
+		if (inGhostPage()) {
+			for (int32_t i = noteRow->notes.search(screenStartPos, GREATER_OR_EQUAL);
+			     i < noteRow->notes.getNumElements(); ++i) {
+				const auto* note = noteRow->notes.getElement(i);
+				if (note->pos >= screenEndPos) {
+					break;
+				}
+				int64_t noteEnd = static_cast<int64_t>(note->pos) + note->length;
+				if (!requireGhostSourceEdit(currentYNote, note->pos, noteEnd)
+				    || !requireGhostSourceEdit(destYNote, note->pos, noteEnd)) {
+					return;
+				}
+			}
 		}
 		// Rows can move in either direction regardless of `offset` - keeping within the octave wraps
 		// some of them the other way - so ask about the direction this row is actually travelling.
@@ -7205,6 +7226,10 @@ void InstrumentClipView::nudgeNotes(int32_t offset) {
 	auto currentClip = (InstrumentClip*)modelStack->song->getCurrentClip();
 
 	ModelStackWithTimelineCounter* modelStackWithTimelineCounter;
+
+	if (offset && inGhostPage() && !ghostNudgeEditable(offset)) {
+		return;
+	}
 
 	Action* action = nullptr;
 

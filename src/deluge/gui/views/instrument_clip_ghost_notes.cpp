@@ -199,7 +199,7 @@ int32_t InstrumentClipView::getSquareFromPos(int32_t pos, bool* rightOnSquare, i
 	return TimelineView::getSquareFromPos(pos, rightOnSquare, localScroll);
 }
 
-InstrumentClipView::GhostEditResult InstrumentClipView::ghostSourceEdit(int32_t pitch, int32_t start, int32_t end) {
+InstrumentClipView::GhostEditResult InstrumentClipView::ghostRepeatEdit(int32_t start, int64_t end) {
 	auto* clip = getCurrentInstrumentClip();
 	auto* instance = instanceAt(clip->output, ghostInstanceStart);
 	if (!instance || instance->clip != clip || start < 0 || end <= start
@@ -207,10 +207,20 @@ InstrumentClipView::GhostEditResult InstrumentClipView::ghostSourceEdit(int32_t 
 		return GhostEditResult::OUTSIDE;
 	}
 	int32_t repeat = (ghostFocusPosition.loopStart - ghostInstanceStart) / clip->loopLength;
+	return playsBackward(clip->sequenceDirectionMode, repeat) ? GhostEditResult::SOURCE_ONLY
+	                                                          : GhostEditResult::EDITABLE;
+}
+
+InstrumentClipView::GhostEditResult InstrumentClipView::ghostSourceEdit(int32_t pitch, int32_t start, int64_t end) {
+	auto result = ghostRepeatEdit(start, end);
+	if (result != GhostEditResult::EDITABLE) {
+		return result;
+	}
+	auto* clip = getCurrentInstrumentClip();
+	int32_t repeat = (ghostFocusPosition.loopStart - ghostInstanceStart) / clip->loopLength;
 	auto* row = clip->getNoteRowForYNote(pitch);
 	SequenceDirection direction = row ? row->sequenceDirectionMode : SequenceDirection::OBEY_PARENT;
-	if (playsBackward(clip->sequenceDirectionMode, repeat)
-	    || (direction != SequenceDirection::OBEY_PARENT && playsBackward(direction, repeat))
+	if ((direction != SequenceDirection::OBEY_PARENT && playsBackward(direction, repeat))
 	    || (row && row->loopLengthIfIndependent && row->loopLengthIfIndependent != clip->loopLength)) {
 		return GhostEditResult::SOURCE_ONLY;
 	}
@@ -261,13 +271,99 @@ void InstrumentClipView::startGhostCue(GhostCue cue) {
 	ghostCueLevel = 0;
 }
 
-bool InstrumentClipView::ghostWholePageEditable() {
+bool InstrumentClipView::requireGhostSourceEdit(int32_t pitch, int32_t start, int64_t end) {
+	switch (ghostSourceEdit(pitch, start, end)) {
+	case GhostEditResult::EDITABLE:
+		return true;
+	case GhostEditResult::OUTSIDE:
+		display->displayPopup(display->haveOLED() ? "Outside editable repetition" : "VIEW");
+		return false;
+	case GhostEditResult::SOURCE_ONLY:
+		showGhostSourceOnly();
+		return false;
+	}
+	return false;
+}
+
+bool InstrumentClipView::ghostPageIntervalEditable(int32_t start, int32_t end) {
 	if (!inGhostPage()) {
 		return true;
 	}
-	for (int32_t y = 0; y < kDisplayHeight; ++y) {
-		if (!ghostPadEditable(0, y) || !ghostPadEditable(kDisplayWidth - 1, y)) {
+	if (end > ghostPageEnd() - ghostFocusPosition.loopStart
+	    || ghostRepeatEdit(start, end) != GhostEditResult::EDITABLE) {
+		showGhostSourceOnly();
+		return false;
+	}
+	return true;
+}
+
+bool InstrumentClipView::ghostCopyRowsEditable(int32_t start, int32_t end) {
+	auto* clip = getCurrentInstrumentClip();
+	const bool filtered = getNumNoteRowsAuditioning() > 0;
+	for (int32_t i = 0; i < clip->getNumNoteRows(); ++i) {
+		auto* row = clip->noteRows.getElement(i);
+		if (filtered) {
+			int32_t y = clip->getYVisualFromYNote(row->y, currentSong) - clip->yScroll;
+			if (y < 0 || y >= kDisplayHeight || !auditionPadIsPressed[y]) {
+				continue;
+			}
+		}
+		auto* note = row->notes.getElement(row->notes.search(start, GREATER_OR_EQUAL));
+		if (note && note->pos < end && !requireGhostSourceEdit(row->y, start, end)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+bool InstrumentClipView::ghostOverwriteRowsEditable(int32_t start, int32_t end) {
+	auto* clip = getCurrentInstrumentClip();
+	char memory[MODEL_STACK_MAX_SIZE];
+	auto* model = currentSong->setupModelStackWithCurrentClip(memory);
+	for (int32_t i = 0; i < clip->getNumNoteRows(); ++i) {
+		auto* row = clip->noteRows.getElement(i);
+		const int32_t loopLength = model->addNoteRow(row->y, row)->getLoopLength();
+		for (int32_t index = 0; index < row->notes.getNumElements(); ++index) {
+			const auto* note = row->notes.getElement(index);
+			int64_t noteEnd = static_cast<int64_t>(note->pos) + note->length;
+			// clearArea repeats its window at the clip loop interval on longer rows.
+			int64_t windowStart = note->pos / clip->loopLength * clip->loopLength + start;
+			if (note->pos >= windowStart + (end - start)) {
+				windowStart += clip->loopLength;
+			}
+			bool touchesClear = windowStart < loopLength && windowStart < noteEnd;
+			if ((touchesClear || noteEnd > static_cast<int64_t>(loopLength) + start)
+			    && !requireGhostSourceEdit(row->y, note->pos, noteEnd)) {
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+bool InstrumentClipView::ghostNudgeEditable(int32_t offset) {
+	auto* clip = getCurrentInstrumentClip();
+	if (clip->getWrapEditLevel() < clip->loopLength
+	    && ghostRepeatEdit(0, clip->loopLength) != GhostEditResult::EDITABLE) {
+		showGhostSourceOnly();
+		return false;
+	}
+	for (const auto& press : editPadPresses) {
+		if (!press.isActive) {
+			continue;
+		}
+		auto* row = clip->getNoteRowOnScreen(press.yDisplay, currentSong);
+		const auto* note = row ? row->notes.getElement(row->notes.searchExact(press.intendedPos)) : nullptr;
+		if (!note) {
 			showGhostSourceOnly();
+			return false;
+		}
+		if (!requireGhostSourceEdit(row->y, note->pos, static_cast<int64_t>(note->pos) + note->length)) {
+			return false;
+		}
+		int32_t target = (note->pos + offset + clip->loopLength) % clip->loopLength;
+		int32_t length = note->length;
+		if (!requireGhostSourceEdit(row->y, target, static_cast<int64_t>(target) + length)) {
 			return false;
 		}
 	}
@@ -669,6 +765,8 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 		pitches[y] = active->getYNoteFromYDisplay(y, currentSong);
 	}
 
+	std::array<std::array<uint8_t, kDisplayWidth>, kDisplayHeight> ghostStrength{};
+	std::array<std::array<bool, kDisplayWidth>, kDisplayHeight> focusedNotes{};
 	for (auto* output = currentSong->firstOutput; output; output = output->next) {
 		if (output->type != OutputType::SYNTH && output->type != OutputType::MIDI_OUT) {
 			continue;
@@ -699,21 +797,18 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 				for (int32_t x = 0; x < kDisplayWidth; ++x) {
 					int32_t first = std::max<int32_t>(start, starts[x]);
 					int32_t last = std::min(end, ends[x]);
-					if (first >= last
-					    || (!focused && image[y][x] != deluge::gui::colours::black
-					        && image[y][x] != deluge::gui::colours::grey)) {
+					if (first >= last || (!focused && ghostStrength[y][x] == 2)) {
 						continue;
 					}
 					int32_t strength = ghostCoverage(*row, first - start, last - start, length, direction, tails);
-					if (strength) {
-						if (focused) {
-							bool editable = ghostPadEditable(x, y);
-							RGB colour = strength == 2 ? rowColour[y] : rowTailColour[y];
-							image[y][x] = editable ? colour : colour.adjustFractional(1, 10);
-						}
-						else {
-							image[y][x] = strength == 2 ? ghostHead : ghostTail;
-						}
+					if (strength && !focused) {
+						ghostStrength[y][x] = std::max<int32_t>(ghostStrength[y][x], strength);
+					}
+					else if (strength) {
+						focusedNotes[y][x] = true;
+						bool editable = ghostPadEditable(x, y);
+						RGB colour = strength == 2 ? rowColour[y] : rowTailColour[y];
+						image[y][x] = editable ? colour : colour.adjustFractional(1, 10);
 						if (occupancyMask) {
 							occupancyMask[y][x] = 64;
 						}
@@ -737,6 +832,19 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 			auto* part = sessionPart(output, active->section);
 			if (part) {
 				drawPart(part, 0, part->launchStyle == LaunchStyle::ONCE ? part->loopLength : visibleEnd);
+			}
+		}
+	}
+	for (int32_t y = 0; y < kDisplayHeight; ++y) {
+		for (int32_t x = 0; x < kDisplayWidth; ++x) {
+			int32_t strength = ghostStrength[y][x];
+			if (!strength || focusedNotes[y][x]
+			    || (image[y][x] != deluge::gui::colours::black && image[y][x] != deluge::gui::colours::grey)) {
+				continue;
+			}
+			image[y][x] = strength == 2 ? ghostHead : ghostTail;
+			if (occupancyMask) {
+				occupancyMask[y][x] = 64;
 			}
 		}
 	}
