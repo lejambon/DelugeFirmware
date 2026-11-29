@@ -6,7 +6,7 @@
 #include "gui/colour/colour.h"
 #include "gui/ui/ui.h"
 #include "gui/views/arranger_view.h"
-#include "gui/views/composition_timing.h"
+#include "gui/views/section_placement_timing.h"
 #include "hid/display/display.h"
 #include "hid/display/oled.h"
 #include "memory/general_memory_allocator.h"

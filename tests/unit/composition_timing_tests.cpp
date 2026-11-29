@@ -1,4 +1,5 @@
 #include "gui/views/composition_timing.h"
+#include "gui/views/section_placement_timing.h"
 
 using deluge::gui::composition::fitsBetween;
 using deluge::gui::composition::loopPositionAt;

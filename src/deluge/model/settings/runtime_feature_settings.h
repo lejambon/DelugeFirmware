@@ -74,6 +74,7 @@ enum RuntimeFeatureSettingType : uint32_t {
 	NoteSelection,
 	NoteTimeReverse,
 	GhostNotes,
+	SectionPlacement,
 	MaxElement // Keep as boundary
 };
 

@@ -77,6 +77,7 @@ Setting menuShortcutOverlay(RuntimeFeatureSettingType::ShortcutOverlay);
 SettingToggle menuNoteSelection(RuntimeFeatureSettingType::NoteSelection);
 SettingToggle menuNoteTimeReverse(RuntimeFeatureSettingType::NoteTimeReverse);
 SettingToggle menuGhostNotes(RuntimeFeatureSettingType::GhostNotes);
+SettingToggle menuSectionPlacement(RuntimeFeatureSettingType::SectionPlacement);
 
 std::array<MenuItem*, RuntimeFeatureSettingType::MaxElement - kNonTopLevelSettings> subMenuEntries{
     &menuDrumRandomizer,
@@ -106,7 +107,8 @@ std::array<MenuItem*, RuntimeFeatureSettingType::MaxElement - kNonTopLevelSettin
     &menuShortcutOverlay,
     &menuNoteSelection,
     &menuNoteTimeReverse,
-    &menuGhostNotes};
+    &menuGhostNotes,
+    &menuSectionPlacement};
 
 Settings::Settings(l10n::String name, l10n::String title) : menu_item::Submenu(name, title, subMenuEntries) {
 }

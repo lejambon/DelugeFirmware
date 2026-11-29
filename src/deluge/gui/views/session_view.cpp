@@ -215,8 +215,8 @@ ActionResult SessionView::buttonAction(deluge::hid::Button b, bool on, bool inCa
 		return ActionResult::DEALT_WITH;
 	}
 
-	if (b == SESSION_VIEW && on && getRootUI() == this && currentUIMode == UI_MODE_HOLDING_SECTION_PAD
-	    && !Buttons::isShiftButtonPressed()
+	if (b == SESSION_VIEW && on && runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::SectionPlacement)
+	    && getRootUI() == this && currentUIMode == UI_MODE_HOLDING_SECTION_PAD && !Buttons::isShiftButtonPressed()
 	    && (currentSong->sessionLayout == SessionLayoutTypeRows || gridModeActive == SessionGridModeEdit)) {
 		if (inCardRoutine || sdRoutineLock) {
 			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;

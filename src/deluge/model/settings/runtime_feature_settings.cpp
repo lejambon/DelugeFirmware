@@ -225,6 +225,9 @@ void RuntimeFeatureSettings::init() {
 	                  RuntimeFeatureStateToggle::Off);
 	SetupOnOffSetting(settings[RuntimeFeatureSettingType::GhostNotes], STRING_FOR_COMMUNITY_FEATURE_GHOST_NOTES,
 	                  "ghostNotes", RuntimeFeatureStateToggle::Off);
+	SetupOnOffSetting(settings[RuntimeFeatureSettingType::SectionPlacement],
+	                  STRING_FOR_COMMUNITY_FEATURE_SECTION_PLACEMENT, "sectionPlacement",
+	                  RuntimeFeatureStateToggle::Off);
 }
 
 void RuntimeFeatureSettings::factoryReset(bool showPopup) {

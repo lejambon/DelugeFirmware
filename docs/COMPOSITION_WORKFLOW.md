@@ -5,8 +5,13 @@ Use the combined firmware from `integration/composition-workflow`.
 To install it, back up your SD card and copy the supplied
 `deluge-composition-<commit>.bin` to its root. With the Deluge off, insert the
 card, hold **Shift**, and power on. Wait for the firmware update to finish
-before switching off. Start with a new song. For chromatic sketching, set **Settings → Defaults →
-Scale → Init Scale → None** before creating the song and clips.
+before switching off.
+
+Hold **Shift** and click **Select** to open Settings. In **Community
+Features**, enable **Ghost Notes** (**GHST**), **Note Selection** (**NSEL**),
+and **Section Placement** (**SECT**). These switches stay enabled across
+boots. Start with a new song. For chromatic sketching, set **Settings →
+Defaults → Scale → Init Scale → None** before creating the song and clips.
 
 ## 1. Sketch three parts
 
@@ -29,9 +34,9 @@ Scale → Init Scale → None** before creating the song and clips.
 
 ## 2. Edit the parts together
 
-1. Open Chords from Session. Hold **Cross-Screen**, click **Select**, then
-   release both. Expect **Ghost notes on** or **GHST**. The focused clip's
-   notes are bright. Other parts use dim white, with darker note tails.
+1. Open Chords from Session. The focused clip's notes are bright. Other
+   parts use dim white, with darker note tails. To temporarily hide or show
+   ghosts for this song, hold **Cross-Screen** and click **Select**.
 2. To give Bass a note from Chords, go to the first bar. Hold **Vertical**
    and tap the start of the chord note you want. Press and turn **Vertical**
    one detent counterclockwise to move it down an octave. Add **Shift**
