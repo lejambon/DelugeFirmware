@@ -6900,6 +6900,20 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 				display->displayPopup(display->haveOLED() ? "Pitch outside scale" : "SCALE");
 				return;
 			}
+			if (inGhostPage()) {
+				for (int32_t index = 0; index < copy->numNotes; ++index) {
+					const Note& note = copy->notes[index];
+					auto result = ghostSourceEdit(id, start + note.pos, start + note.pos + note.length);
+					if (result == GhostEditResult::SOURCE_ONLY) {
+						showGhostSourceOnly();
+						return;
+					}
+					if (result == GhostEditResult::OUTSIDE) {
+						display->displayPopup(display->haveOLED() ? "Notes extend past placement" : "FIT");
+						return;
+					}
+				}
+			}
 			if (!kit && row && !overwriteExisting) {
 				int32_t length = model->addNoteRow(id, row)->getLoopLength();
 				for (int32_t index = 0; index < row->notes.getNumElements(); ++index) {

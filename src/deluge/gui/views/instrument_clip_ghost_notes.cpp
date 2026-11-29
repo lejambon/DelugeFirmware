@@ -572,7 +572,6 @@ void InstrumentClipView::switchGhostFocus(int8_t offset) {
 	auto* clip = getCurrentInstrumentClip();
 	bool arrangerPage = inGhostPage();
 	auto partForOutput = [&](Output* output) -> Clip* {
-		confirmSelectionEdit();
 		if (arrangerPage) {
 			auto* instance =
 			    placementOnPage(output, ghostFocusPosition.pageStart, ghostPageEnd(), ghostFocusPosition.referenceTick);
@@ -614,6 +613,7 @@ void InstrumentClipView::switchGhostFocus(int8_t offset) {
 		if (!isPitchedPart(part) || target-- != 0) {
 			continue;
 		}
+		confirmSelectionEdit();
 		if (arrangerPage) {
 			auto* instance =
 			    placementOnPage(output, ghostFocusPosition.pageStart, ghostPageEnd(), ghostFocusPosition.referenceTick);

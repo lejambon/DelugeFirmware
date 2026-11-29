@@ -73,9 +73,11 @@ before switching off. Start the exercise in a new song.
    both. The Deluge opens Arranger and prompts for a start.
 2. Pan with **Horizontal** until bar 1 is visible. Tap its column on the
    main grid. Expect a teal preview on all three destination rows. The
-   four-bar clips set the initial duration. Turning **Select** changes
-   the duration by one Arranger column per detent. Click **Select** to
-   place. Three regular Arranger instances appear, covering bars 1–4.
+   four-bar clips set the initial duration. The OLED keeps the start,
+   length, and controls visible during preview. Turning **Select**
+   changes the duration by one Arranger column per detent. Click
+   **Select** to place. Expect **Section placed** or **PLAC**.
+   Three regular Arranger instances appear, covering bars 1–4.
    The bass repeats once per bar.
 3. Press **Song** to return to Session and bring in the same section
    again. First tap bar 1 as a collision test. The occupied rows preview
@@ -89,23 +91,34 @@ before switching off. Start the exercise in a new song.
 
 ## 4. Change the second occurrence
 
-1. Stop playback. On the Melody track, **Shift + tap** the head of its
-   bar 5 instance. It turns white. Tap a dim tail pad within that instance
-   to edit its notes. Change the melody note in bar 7, then press **Song**.
+1. Stop playback. In Arranger, tapping a dim **tail** opens the
+   placement. Tapping the bright **head** removes it. On the Melody
+   track, **Shift + tap** the head of its bar 5 placement to make it
+   white. This conversion clears Undo history. Tap its tail, change
+   the melody note in bar 7, then press **Song**.
+
+   If you make the wrong placement white, note its start and length,
+   then remove it by tapping its head. In Session Rows, hold the
+   original clip’s main-grid pad and press **Song** to drag it into
+   Arranger. Use **Horizontal** to position it and release the pad.
+   Restore the original length using Arranger’s length controls.
 2. Tap the Chords instance's tail near bar 3. The Melody ghost should show
    the original. Return with **Song** and tap the corresponding Chords
    tail near bar 7. The ghost should show the variation. Hold
    **Cross-Screen** and turn **Select** to focus it. Expect the part name
    and **Unique** on OLED, or **UNIQ** on the numeric display. Shared
-   sources show **Shared** or **SHRD** when you focus them.
+   sources show **Shared** or **SHRD** when you focus them. Editing a
+   shared clip changes every placement that uses that clip.
 3. Return with **Song**. Hold the head of the second Bass instance and
    turn **Horizontal** to move it one bar later. Open Chords from a tail
    pad in bar 5 or 6. At four bars per screen, both open bars 5–8.
-   The entry bar briefly pulses, and Bass ghosts are visible in bars 6–8.
+   The entry bar fades over about one second once the grid appears.
+   The OLED reads **Song 5.1  1/4**, meaning bar 5 beat 1 at one quarter
+   note per column. Bass ghosts are dim white in bars 6–8.
    Hold **Cross-Screen** and turn **Select** to focus Bass. The page stays
-   in place. Bar 6 is bright and editable. Bars 7–8 show dim repeats
-   that update when you edit bar 6. The OLED name and **Shared** status
-   should remain visible after you release the controls.
+   in place. Empty pads in bar 6 briefly light up, and the OLED shows
+   **Shared  Edit bar 6**. Bar 6 is bright and editable. Bars 7–8 show
+   much dimmer repeats that update when you edit bar 6.
 4. Add a note to that Bass placement, switch focus to Chords, and press
    **Back**. Undo brings you back to the Bass source and its placement.
    Press **Song** to return to the same region of Arranger.
@@ -126,14 +139,24 @@ before switching off. Start the exercise in a new song.
 2. Turn **Horizontal** left to the first page and right to the second.
    Horizontal ranges over the Chords placement you opened, even
    after focusing Bass. If Bass goes out of view on the next page,
-   focus returns to Chords. **Song** returns to the corresponding
-   area of normal Arranger.
+   focus returns to Chords. Press and turn **Horizontal** and check
+   that the zoom readout updates while you turn. At one bar per page
+   on Chords, the OLED shows the song position and **1/16**, without
+   the edit-range label when the whole page is editable. The numeric
+   display shows position on paging and current zoom while adjusting.
+   **Song** returns to the corresponding area of normal Arranger.
 
 The bright repeat is the edit target. Dim repeat pads show linked notes
 and reject direct edits. If a reversed pass or independently timed row
-can't map safely to source editing, use **Cross-Screen + click Select**
-to turn ghosts off and work in the normal clip editor. A clip set to
-play once ends after its first pass.
+can’t map safely to source editing, the display says **Edit in source
+clip**. Use **Cross-Screen + click Select** to turn ghosts off and work
+in the normal clip editor. In-place paste from an Arranger page must
+fit the focused repetition, but can land offscreen when its timing and
+pitches map safely. A clip set to play once ends after its first pass.
+
+To check the focus guard, select a note on a page with just one pitched
+part and hold **Cross-Screen** while turning **Select**. Expect **No other
+part on this page**. Your selection remains active.
 
 ## Optional MIDI and audio pass
 
