@@ -2137,13 +2137,14 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
 	}
 	if (velocity && x < kDisplayWidth && inGhostPage()) {
 		auto result = ghostPadEdit(x, y);
-		// A parameter shortcut opens a control and does not edit the note under the pad.
+		// Shift shortcuts open parameter controls independently of the pad's time position.
+		// The audition + velocity shortcut enters a note editor and still uses the pad guard.
+		bool auditioning = isUIModeActive(UI_MODE_AUDITIONING);
 		if (result != GhostEditResult::EDITABLE && !selectionActive && !selectionEncoderHeld
-		    && (Buttons::isShiftButtonPressed() || isUIModeActive(UI_MODE_AUDITIONING))
-		    && (!isUIModeActive(UI_MODE_AUDITIONING) || !editedAnyPerNoteRowStuffSinceAuditioningBegan)) {
-			if (isUIModeActive(UI_MODE_AUDITIONING) && automationView.isNoteVelocityEditorShortcut(x, y)) {
-				return commandEnterNoteVelocityEditor(x, y);
-			}
+		    && Buttons::isShiftButtonPressed()
+		    && (!auditioning
+		        || (!editedAnyPerNoteRowStuffSinceAuditioningBegan
+		            && !automationView.isNoteVelocityEditorShortcut(x, y)))) {
 			ActionResult shortcut = soundEditor.potentialShortcutPadAction(x, y, velocity);
 			if (shortcut != ActionResult::NOT_DEALT_WITH) {
 				return shortcut;
