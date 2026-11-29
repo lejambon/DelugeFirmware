@@ -135,6 +135,7 @@ private:
 	int32_t sectionPlacementLength = 0;
 
 	void showSectionPlacement(bool showLength = false);
+	void renderSectionPlacementOLED(deluge::hid::display::oled_canvas::Canvas& canvas);
 	void commitSectionPlacement();
 	void endSectionPlacement();
 	void renderSectionPlacement(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],

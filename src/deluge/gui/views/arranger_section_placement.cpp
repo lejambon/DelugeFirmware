@@ -8,6 +8,7 @@
 #include "gui/views/arranger_view.h"
 #include "gui/views/composition_timing.h"
 #include "hid/display/display.h"
+#include "hid/display/oled.h"
 #include "memory/general_memory_allocator.h"
 #include "model/action/action.h"
 #include "model/action/action_logger.h"
@@ -96,18 +97,32 @@ void ArrangerView::beginSectionPlacement(uint8_t section) {
 
 void ArrangerView::showSectionPlacement(bool showLength) {
 	uiNeedsRendering(this);
-	if (sectionPlacementStart < 0 && !showLength) {
-		display->displayPopup(display->haveOLED() ? "Tap a pad to choose start" : "TAP");
-		return;
+	if (display->haveOLED()) {
+		display->cancelPopup();
+		renderUIsForOled();
 	}
-
-	uint32_t zoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
-	if (display->have7SEG()) {
+	else if (sectionPlacementStart < 0) {
+		display->displayPopup("TAP");
+	}
+	else {
+		uint32_t zoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
 		displayNumberOfBarsAndBeats(showLength ? sectionPlacementLength : sectionPlacementStart, zoom, !showLength,
 		                            "FAR");
+	}
+}
+
+void ArrangerView::renderSectionPlacementOLED(deluge::hid::display::oled_canvas::Canvas& canvas) {
+	deluge::hid::display::OLED::clearMainImage();
+	const int32_t top = OLED_MAIN_TOPMOST_PIXEL + 2;
+	auto line = [&](const char* text, int32_t row) {
+		canvas.drawStringCentredShrinkIfNecessary(text, top + row * 10, kTextSpacingX, kTextSpacingY);
+	};
+	if (sectionPlacementStart < 0) {
+		line("Place section", 0);
+		line("Tap a column", 1);
+		line("Back to cancel", 2);
 		return;
 	}
-
 	uint32_t bar = currentSong->getBarLength();
 	uint32_t beat = bar / 4;
 	uint32_t sixteenth = bar / 16;
@@ -119,7 +134,10 @@ void ArrangerView::showSectionPlacement(bool showLength) {
 	         static_cast<unsigned long>((start % beat) / sixteenth + 1), static_cast<unsigned long>(length / bar),
 	         static_cast<unsigned long>((length % bar) / beat),
 	         static_cast<unsigned long>((length % beat) / sixteenth));
-	display->displayPopup(label);
+	line(label, 0);
+	line("Turn Select for length", 1);
+	line("Press Select to place", 2);
+	line("Back to cancel", 3);
 }
 
 void ArrangerView::endSectionPlacement() {
@@ -127,6 +145,7 @@ void ArrangerView::endSectionPlacement() {
 	sectionPlacementStart = -1;
 	display->cancelPopup();
 	renderDisplay();
+	renderUIsForOled();
 	uiNeedsRendering(this);
 }
 
@@ -220,6 +239,7 @@ void ArrangerView::commitSectionPlacement() {
 		}
 	}
 	endSectionPlacement();
+	display->displayPopup(display->haveOLED() ? "Section placed" : "PLAC");
 }
 
 void ArrangerView::renderSectionPlacement(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
