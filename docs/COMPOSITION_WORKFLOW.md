@@ -42,8 +42,8 @@ Defaults → Scale → Init Scale → None** before creating the song and clips.
    one detent counterclockwise to move it down an octave. Add **Shift**
    when you want to move one pitch row instead.
 3. While the note is selected, hold **Cross-Screen** and turn **Select**
-   until Bass appears as the destination. Release **Cross-Screen** to move
-   the note. It stays selected in Bass. Click **Vertical** to keep the move
+   until the display shows **Move 1 note to Bass**. Release
+   **Cross-Screen** to move the note. It stays selected in Bass. Click **Vertical** to keep the move
    and finish selecting. Press **Back** immediately after the move to return
    to Chords with the note still selected at its transposed pitch. You can
    retry the move, click **Vertical** to keep the transpose, or press
@@ -94,7 +94,9 @@ switch parts. Grid edits apply to the focused clip.
    Melody variation. Hold **Cross-Screen** and turn **Select** to edit
    the part you want. **Unique** or **UNIQ** identifies the white
    variation. Edits to a **Shared** clip affect every placement that
-   uses it.
+   uses it. In Arranger, finish selecting before switching focus. Click
+   **Vertical** to keep pending edits, or press **Back** to cancel them.
+   To move notes between clips, open the source clip from Session.
 3. To bring Bass in later for the second occurrence, return with **Song**,
    hold the head of that Bass placement, and turn **Horizontal** to move it
    one bar later. Open Chords at bar 6, then switch focus to Bass. Edit the
