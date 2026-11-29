@@ -38,6 +38,7 @@
 #include "gui/ui/ui.h"
 #include "gui/ui_timer_manager.h"
 #include "gui/views/automation_view.h"
+#include "gui/views/selection_paste.h"
 #include "gui/views/timeline_view.h"
 #include "gui/views/view.h"
 #include "hid/buttons.h"
@@ -1364,7 +1365,7 @@ ramError:
 		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PATTERN_SAVED));
 	}
 	else {
-		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NOTES_COPIED));
+		display->displayPopup(display->haveOLED() ? "Copied page" : "PAGE");
 	}
 }
 
@@ -6730,21 +6731,12 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 	bool kit = clip->output->type == OutputType::KIT;
 	int32_t start = kit ? getPosFromSquare(0) : copiedSelectionStart;
 	auto doesNotFit = [&] { display->displayPopup(display->haveOLED() ? "Notes don't fit" : "FIT"); };
-	if (start < 0 || copiedScreenWidth > clip->loopLength - start) {
+	if (start < 0 || copiedScreenWidth > kMaxSequenceLength - start
+	    || (kit && copiedScreenWidth > clip->loopLength - start)) {
 		doesNotFit();
 		return;
 	}
 	int32_t end = start + copiedScreenWidth;
-	const auto overlapsCopied = [start](const CopiedNoteRow& copy, const Note& existing, int32_t loopLength) {
-		const auto intersects = [&](int64_t left, int64_t right) {
-			const auto* next = std::lower_bound(
-			    copy.notes, copy.notes + copy.numNotes, left - start,
-			    [](const Note& note, int64_t tick) { return static_cast<int64_t>(note.pos) + note.length <= tick; });
-			return next != copy.notes + copy.numNotes && static_cast<int64_t>(start) + next->pos < right;
-		};
-		int64_t end = static_cast<int64_t>(existing.pos) + existing.length;
-		return intersects(existing.pos, end) || (end > loopLength && intersects(0, end - loopLength));
-	};
 	auto destinationId = [&](const CopiedNoteRow* row) -> int32_t {
 		if (kit) {
 			return selectedDrumOnly ? getCurrentKit()->getDrumIndex(getCurrentKit()->selectedDrum)
@@ -6763,7 +6755,10 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 				return;
 			}
 			auto* row = kit ? clip->noteRows.getElement(id) : clip->getNoteRowForYNote(id);
-			if (row && end > model->addNoteRow(id, row)->getLoopLength()) {
+			int32_t effectiveLength = row ? model->addNoteRow(id, row)->getLoopLength() : clip->loopLength;
+			const Note& last = copy->notes[copy->numNotes - 1];
+			int32_t rowEnd = kit ? end : start + last.pos + last.length;
+			if (rowEnd > effectiveLength) {
 				doesNotFit();
 				return;
 			}
@@ -6774,7 +6769,8 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 			if (!kit && row && !overwriteExisting) {
 				int32_t length = model->addNoteRow(id, row)->getLoopLength();
 				for (int32_t index = 0; index < row->notes.getNumElements(); ++index) {
-					if (overlapsCopied(*copy, *row->notes.getElement(index), length)) {
+					if (selectionPasteOverlaps(copy->notes, copy->numNotes, start, *row->notes.getElement(index),
+					                           length)) {
 						display->displayPopup(display->haveOLED() ? "Notes overlap" : "OVLP");
 						return;
 					}
@@ -6850,7 +6846,7 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 		if (!kit && overwriteExisting) {
 			int32_t length = stack->getLoopLength();
 			for (int32_t index = row->notes.getNumElements() - 1; index >= 0; --index) {
-				if (overlapsCopied(*copy, *row->notes.getElement(index), length)) {
+				if (selectionPasteOverlaps(copy->notes, copy->numNotes, start, *row->notes.getElement(index), length)) {
 					row->notes.deleteAtIndex(index);
 				}
 			}

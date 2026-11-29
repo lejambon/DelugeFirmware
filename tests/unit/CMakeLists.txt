@@ -81,6 +81,7 @@ add_executable(UnitTests
         scheduler_tests.cpp
         lfo_tests.cpp
         scale_tests.cpp
+        selection_paste_tests.cpp
         value_scaling_tests.cpp
         clip_iterator_tests.cpp
         function_tests.cpp
