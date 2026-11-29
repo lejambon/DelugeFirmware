@@ -320,7 +320,9 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 			if (inCardRoutine || sdRoutineLock) {
 				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 			}
-			cancelSelectionEdit();
+			if (!undoRecentNoteMove()) {
+				cancelSelectionEdit();
+			}
 			return ActionResult::DEALT_WITH;
 		}
 		if (b == Y_ENC && on && getCurrentOutputType() != OutputType::KIT && isNoUIModeActive()
@@ -7125,8 +7127,14 @@ bool InstrumentClipView::moveSelectedNotes(InstrumentClip* destination) {
 			}
 			auto* row = destination->getNoteRowForYNote(pitch);
 			int32_t length = row ? destinationModel->addNoteRow(pitch, row)->getLoopLength() : destination->loopLength;
-			if (note->pos < 0 || static_cast<int64_t>(note->pos) + note->length > length) {
+			if (note->pos < 0) {
 				return reject("Notes don't fit", "FIT");
+			}
+			if (note->pos >= length) {
+				return reject("Starts past destination loop", "LATE");
+			}
+			if (static_cast<int64_t>(note->pos) + note->length > length) {
+				return reject("Note crosses loop end", "END");
 			}
 			if (row) {
 				for (int32_t i = 0; i < row->notes.getNumElements(); ++i) {
@@ -7278,6 +7286,7 @@ bool InstrumentClipView::moveSelectedNotes(InstrumentClip* destination) {
 	destination->expectEvent();
 	auto selection = std::move(selectedRangeNotes);
 	focusSessionGhostPart(destination);
+	recentNoteMove = action;
 	selectedRangeNotes = std::move(selection);
 	selectionActive = true;
 	selectionStartY = destination->yScroll;
@@ -7314,6 +7323,9 @@ bool InstrumentClipView::transposeNotesInRange(int32_t offset, bool inOctave, in
 		return pos >= start && pos < end
 		       && (!selectedRange || std::ranges::binary_search(selectedRangeNotes, std::pair{pitch, pos}));
 	};
+	if (selectedRange) {
+		recentNoteMove = nullptr;
+	}
 	if (selectedRange
 	    && !clip->isScrollWithinRange(
 	        scroll, clip->getYNoteFromYDisplay(scroll + (scroll > 0 ? kDisplayHeight - 1 : 0), currentSong))) {
@@ -7781,9 +7793,11 @@ void InstrumentClipView::toggleRangeNote(int32_t x, int32_t y) {
 		auto key = noteKey(i);
 		auto found = std::ranges::lower_bound(selectedRangeNotes, key);
 		if (remove) {
+			recentNoteMove = nullptr;
 			selectedRangeNotes.erase(found);
 		}
 		else if (found == selectedRangeNotes.end() || *found != key) {
+			recentNoteMove = nullptr;
 			selectedRangeNotes.insert(found, key);
 		}
 	}
@@ -7803,6 +7817,31 @@ void InstrumentClipView::toggleRangeNote(int32_t x, int32_t y) {
 void InstrumentClipView::finishSelectionEdit(Action* action) {
 	actionLogger.updateAction(action);
 	actionLogger.mergeSelectionEdit(action);
+}
+
+bool InstrumentClipView::undoRecentNoteMove() {
+	if (!recentNoteMove || recentNoteMove != actionLogger.firstAction[BEFORE] || !selectionActive
+	    || selectedRangeNotes.empty() || rangeAnchor >= 0 || !isNoUIModeActive()) {
+		return false;
+	}
+
+	auto* move = recentNoteMove;
+	auto* source = move->currentClip;
+	auto selection = std::move(selectedRangeNotes);
+	recentNoteMove = nullptr;
+	if (!actionLogger.revert(BEFORE) || actionLogger.firstAction[AFTER] != move || getCurrentClip() != source) {
+		return true;
+	}
+
+	selectedRangeNotes = std::move(selection);
+	selectionActive = true;
+	selectionStartY = getCurrentInstrumentClip()->yScroll;
+	setRangeViewport();
+	showSelectionCount();
+	uiTimerManager.setTimer(TimerName::SELECTED_NOTE_PULSE, 50);
+	uiNeedsRendering(this);
+	display->displayPopup(display->haveOLED() ? "Move undone" : "UNDO");
+	return true;
 }
 
 void InstrumentClipView::cancelSelectionEdit() {
@@ -7825,6 +7864,7 @@ void InstrumentClipView::confirmSelectionEdit() {
 }
 
 void InstrumentClipView::clearNoteRange() {
+	recentNoteMove = nullptr;
 	if (ghostMovePreview) {
 		display->cancelPopup();
 	}
@@ -7904,10 +7944,14 @@ void InstrumentClipView::applySelectionGesture() {
 			selectionStartY = clip->yScroll;
 		}
 		selectionActive = true;
+		auto previousCount = selectedRangeNotes.size();
 		selectedRangeNotes.insert(selectedRangeNotes.end(), additions.begin(), additions.end());
 		std::ranges::sort(selectedRangeNotes);
 		auto duplicates = std::ranges::unique(selectedRangeNotes);
 		selectedRangeNotes.erase(duplicates.begin(), duplicates.end());
+		if (selectedRangeNotes.size() != previousCount) {
+			recentNoteMove = nullptr;
+		}
 		uiTimerManager.setTimer(TimerName::SELECTED_NOTE_PULSE, 50);
 	}
 	showSelectionCount(true);

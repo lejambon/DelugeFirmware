@@ -315,13 +315,14 @@ bool InstrumentClipView::returnFromGhostPage() {
 	if (!inGhostPage()) {
 		return false;
 	}
-	int32_t cueTick = ghostFocusPosition.referenceTick;
+	int32_t cueStart = ghostFocusPosition.pageStart;
+	int32_t cueEnd = ghostPageEnd();
 	auto* output = getCurrentClip()->output;
 	currentSong->xScroll[NAVIGATION_ARRANGEMENT] = ghostFocusPosition.returnScroll;
 	currentSong->xZoom[NAVIGATION_ARRANGEMENT] = ghostFocusPosition.returnZoom;
 	currentSong->arrangementYScroll = ghostFocusPosition.returnTrack;
 	changeRootUI(&arrangerView);
-	arrangerView.startGhostReturnCue(cueTick, output);
+	arrangerView.startGhostReturnCue(cueStart, cueEnd, output);
 	return true;
 }
 

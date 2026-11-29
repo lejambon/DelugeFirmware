@@ -39,3 +39,14 @@ static_assert(arrangerPasteStart(384 + 95, 480) == -1);
 static_assert(editableRepeatStart(480, 768, 96, 384, 768) == 480);
 static_assert(editableRepeatStart(480, 768, 96, 500, 768) == 576);
 static_assert(editableRepeatStart(480, 768, 96, 500, 630) == 480);
+
+using deluge::gui::composition::timeRangesOverlap;
+
+// A four-bar clip view reaches four one-bar Arranger columns.
+static_assert(timeRangesOverlap(384, 768, 384, 480));
+static_assert(timeRangesOverlap(384, 768, 672, 768));
+static_assert(!timeRangesOverlap(384, 768, 768, 864));
+// A sub-column view and a partially visible range both light the intersecting column.
+static_assert(timeRangesOverlap(490, 496, 480, 576));
+static_assert(timeRangesOverlap(470, 490, 480, 576));
+static_assert(!timeRangesOverlap(470, 490, 480, 480)); // Triplet spacer.

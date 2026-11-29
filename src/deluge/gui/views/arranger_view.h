@@ -53,7 +53,7 @@ public:
 	bool renderSidebar(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
 	                   uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]) override;
 	void drawMuteSquare(int32_t yDisplay, RGB thisImage[]);
-	void startGhostReturnCue(int32_t tick, Output* output);
+	void startGhostReturnCue(int32_t start, int32_t end, Output* output);
 	bool renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
 	                    uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth], bool drawUndefinedArea = true) override;
 	bool renderRow(ModelStack* modelStack, int32_t yDisplay, int32_t xScroll, uint32_t xZoom, RGB* thisImage,
@@ -134,7 +134,8 @@ private:
 	int32_t sectionToPlace = -1;
 	int32_t sectionPlacementStart = -1;
 	int32_t sectionStartPad = -1;
-	int32_t ghostReturnCueTick = -1;
+	int32_t ghostReturnCueStart = 0;
+	int32_t ghostReturnCueEnd = 0;
 	Output* ghostReturnCueOutput = nullptr;
 	uint32_t ghostReturnCueTime = 0;
 	uint8_t ghostReturnCueLevel = 0;

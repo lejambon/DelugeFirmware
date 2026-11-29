@@ -31,6 +31,7 @@
 #include "gui/ui_timer_manager.h"
 #include "gui/views/audio_clip_view.h"
 #include "gui/views/automation_view.h"
+#include "gui/views/composition_timing.h"
 #include "gui/views/instrument_clip_view.h"
 #include "gui/views/session_view.h"
 #include "gui/views/view.h"
@@ -2274,12 +2275,19 @@ bool ArrangerView::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth 
 		renderSectionPlacement(whichRows, image, occupancyMask);
 	}
 	if (ghostReturnCueLevel) {
-		auto* output = std::ranges::find(outputsOnScreen, ghostReturnCueOutput);
-		int32_t row = output - std::begin(outputsOnScreen);
-		int32_t column = getSquareFromPos(ghostReturnCueTick);
-		if (row >= 0 && row < kDisplayHeight && (whichRows & (1U << row)) && column >= 0 && column < kDisplayWidth) {
-			auto& pixel = image[row][column];
-			pixel = RGB::blend({64, 64, 64}, pixel, ghostReturnCueLevel * 4096);
+		for (int32_t column = 0; column < kDisplayWidth; ++column) {
+			if (!deluge::gui::composition::timeRangesOverlap(ghostReturnCueStart, ghostReturnCueEnd,
+			                                                 getPosFromSquare(column), getPosFromSquare(column + 1))) {
+				continue;
+			}
+			for (int32_t row = 0; row < kDisplayHeight; ++row) {
+				if (whichRows & (1U << row)) {
+					uint16_t strength =
+					    ghostReturnCueLevel * (outputsOnScreen[row] == ghostReturnCueOutput ? 2048 : 1024);
+					auto& pixel = image[row][column];
+					pixel = RGB::blend({32, 112, 192}, pixel, strength);
+				}
+			}
 		}
 	}
 
@@ -3206,13 +3214,15 @@ static const uint32_t autoScrollUIModes[] = {UI_MODE_HOLDING_HORIZONTAL_ENCODER_
                                              UI_MODE_HOLDING_ARRANGEMENT_ROW_AUDITION, UI_MODE_HORIZONTAL_ZOOM,
                                              UI_MODE_STEM_EXPORT, 0};
 
-void ArrangerView::startGhostReturnCue(int32_t tick, Output* output) {
-	int32_t row = currentSong->getOutputIndex(output) - currentSong->arrangementYScroll;
-	int32_t column = getSquareFromPos(tick);
-	ghostReturnCueTick = tick;
+void ArrangerView::startGhostReturnCue(int32_t start, int32_t end, Output* output) {
+	ghostReturnCueStart = start;
+	ghostReturnCueEnd = end;
 	ghostReturnCueOutput = output;
 	ghostReturnCueTime = AudioEngine::audioSampleTimer;
-	ghostReturnCueLevel = row >= 0 && row < kDisplayHeight && column >= 0 && column < kDisplayWidth ? 8 : 0;
+	ghostReturnCueLevel =
+	    deluge::gui::composition::timeRangesOverlap(start, end, getPosFromSquare(0), getPosFromSquare(kDisplayWidth))
+	        ? 16
+	        : 0;
 	uiNeedsRendering(this);
 }
 
@@ -3220,7 +3230,7 @@ void ArrangerView::graphicsRoutine() {
 	UI* ui = getCurrentUI();
 	if (ghostReturnCueLevel) {
 		uint32_t elapsed = AudioEngine::audioSampleTimer - ghostReturnCueTime;
-		uint8_t level = elapsed < kSampleRate ? 8 - 8 * elapsed / kSampleRate : 0;
+		uint8_t level = elapsed < kSampleRate ? 16 - 16 * elapsed / kSampleRate : 0;
 		if (level != ghostReturnCueLevel) {
 			ghostReturnCueLevel = level;
 			uiNeedsRendering(this);

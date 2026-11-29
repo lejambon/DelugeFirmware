@@ -38,10 +38,13 @@ Scale → Init Scale → None** before creating the song and clips.
    when you want to move one pitch row instead.
 3. While the note is selected, hold **Cross-Screen** and turn **Select**
    until Bass appears as the destination. Release **Cross-Screen** to move
-   the note. It stays selected in Bass. Click **Vertical** to finish
-   selecting and continue editing. **Back** cancels a move while it is
-   being previewed. If the move reports an overlap, choose another note
-   or clear space in the destination first.
+   the note. It stays selected in Bass. Click **Vertical** to keep the move
+   and finish selecting. Press **Back** immediately after the move to return
+   to Chords with the note still selected at its transposed pitch. **Back**
+   during the preview cancels it.
+
+If you see **Starts past destination loop**, choose a note in the first
+bar of Chords so its full length fits in the one-bar Bass clip.
 
 With selection finished, hold **Cross-Screen** and turn **Select** to
 switch parts. Grid edits apply to the focused clip.
@@ -70,7 +73,10 @@ switch parts. Grid edits apply to the focused clip.
    placement. Tapping the bright **head** removes it. On the Melody
    track, **Shift + tap** the head of its bar 5 placement to make it
    white. This conversion clears Undo history. Tap its tail, change
-   the melody note in bar 7, then press **Song**.
+   the melody note in bar 7, then press **Song**. If existing notes look
+   pale in Clip View, press and turn **Horizontal** to zoom in. Deluge
+   shows notes in a pale colour when they start between the grid lines
+   at the current zoom.
 
    If you make the wrong placement white, note its start and length,
    then remove it by tapping its head. In Session Rows, hold the
@@ -86,9 +92,9 @@ switch parts. Grid edits apply to the focused clip.
    hold the head of that Bass placement, and turn **Horizontal** to move it
    one bar later. Open Chords at bar 6, then switch focus to Bass. Edit the
    bright Bass notes in bar 6. The dim repeats in bars 7–8 follow your edits.
-4. Press **Song** to return to the same Arranger overview. A brief pulse
-   marks the position you came from when it is on screen. Play through the
-   changes and save the song.
+4. Press **Song** to return to the same Arranger overview. A brief blue
+   pulse marks the visible time range you were editing, with a stronger
+   tint on the focused track. Play through the changes and save the song.
 
 If the display says **Edit in source clip**, hold **Cross-Screen**
 and click **Select** to turn ghosts off and edit the source directly.

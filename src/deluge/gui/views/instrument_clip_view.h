@@ -399,6 +399,8 @@ private:
 	void setRangeViewport();
 	void finishSelectionEdit(Action* action);
 	void cancelSelectionEdit();
+	bool undoRecentNoteMove();
+	Action* recentNoteMove = nullptr;
 
 	void clearNoteRange();
 	void validateNoteRangeViewport();
