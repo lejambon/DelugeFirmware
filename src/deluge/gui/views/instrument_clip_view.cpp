@@ -270,6 +270,7 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 		display->displayPopup(display->haveOLED() ? (enabled ? "Ghost notes on" : "Ghost notes off")
 		                                          : (enabled ? "GHST" : "OFF"));
 		uiNeedsRendering(this);
+		renderUIsForOled();
 		return ActionResult::DEALT_WITH;
 	}
 
@@ -1929,9 +1930,16 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
                                              0};
 
 ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocity) {
-	if (velocity && x < kDisplayWidth && inGhostPage() && !ghostPadEditable(x, y)) {
-		display->displayPopup(display->haveOLED() ? "Outside editable repetition" : "VIEW");
-		return ActionResult::DEALT_WITH;
+	if (velocity && x < kDisplayWidth && inGhostPage()) {
+		auto result = ghostPadEdit(x, y);
+		if (result == GhostEditResult::SOURCE_ONLY) {
+			showGhostSourceOnly();
+			return ActionResult::DEALT_WITH;
+		}
+		if (result == GhostEditResult::OUTSIDE) {
+			display->displayPopup(display->haveOLED() ? "Outside editable repetition" : "VIEW");
+			return ActionResult::DEALT_WITH;
+		}
 	}
 
 	// Drum Randomizer

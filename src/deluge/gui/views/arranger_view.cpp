@@ -111,6 +111,9 @@ void ArrangerView::renderOLED(deluge::hid::display::oled_canvas::Canvas& canvas)
 			stemExport.displayStemExportProgressOLED(StemExportType::TRACK);
 		}
 	}
+	else if (sectionToPlace >= 0) {
+		renderSectionPlacementOLED(canvas);
+	}
 	else if (currentUIMode == UI_MODE_HOLDING_ARRANGEMENT_ROW_AUDITION) {
 		Output* output = outputsOnScreen[yPressedEffective];
 		view.displayOutputName(output);

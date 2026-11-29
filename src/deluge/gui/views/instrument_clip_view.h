@@ -374,17 +374,26 @@ private:
 
 	void syncGhostFocus();
 	uint32_t ghostPulseStart = 0;
-	bool ghostPulseActive = false;
-	bool ghostPulseLit = false;
+	enum class GhostCue : uint8_t { NONE, ENTRY, EDIT_SPAN };
+	GhostCue ghostCue = GhostCue::NONE;
+	bool ghostCuePending = false;
+	uint8_t ghostCueLevel = 0;
 
 	bool inGhostPage() const;
 	int32_t ghostPageOffset(int32_t column) const;
 	int32_t ghostPageEnd() const;
+	enum class GhostEditResult { EDITABLE, OUTSIDE, SOURCE_ONLY };
+	GhostEditResult ghostSourceEdit(int32_t pitch, int32_t start, int32_t end);
+	GhostEditResult ghostPadEdit(int32_t x, int32_t y);
 	bool ghostPadEditable(int32_t x, int32_t y);
+	void showGhostSourceOnly();
+	void startGhostCue(GhostCue cue);
+	void editableGhostColumns(int32_t& first, int32_t& last, bool& fullPage);
+	void showGhostPagePosition();
 	bool ghostWholePageEditable();
 	bool navigateGhostPage(int32_t offset);
 	void prepareGhostPage();
-	void updateGhostPageFocus(ClipInstance& instance, int32_t loopStart);
+	void updateGhostPageFocus(ClipInstance& instance, int32_t loopStart, bool showFocus);
 	void renderGhostPagePlayhead();
 	bool renderGhostPageOLED(deluge::hid::display::oled_canvas::Canvas& canvas);
 	void switchGhostFocus(int8_t offset);

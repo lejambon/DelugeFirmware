@@ -23,6 +23,7 @@
 #include "playback/mode/arrangement.h"
 #include "playback/playback_handler.h"
 #include "processing/engines/audio_engine.h"
+#include "util/d_stringbuf.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -153,7 +154,7 @@ void InstrumentClipView::syncGhostFocus() {
 		ghostEntryPosition = -1;
 		ghostFocusPosition = {};
 		ghostFocusPosition.loopStart = std::max<int32_t>(start, 0);
-		ghostPulseActive = false;
+		startGhostCue(GhostCue::NONE);
 	}
 }
 
@@ -197,27 +198,66 @@ int32_t InstrumentClipView::getSquareFromPos(int32_t pos, bool* rightOnSquare, i
 	return TimelineView::getSquareFromPos(pos, rightOnSquare, localScroll);
 }
 
-bool InstrumentClipView::ghostPadEditable(int32_t x, int32_t y) {
+InstrumentClipView::GhostEditResult InstrumentClipView::ghostSourceEdit(int32_t pitch, int32_t start, int32_t end) {
 	auto* clip = getCurrentInstrumentClip();
 	auto* instance = instanceAt(clip->output, ghostInstanceStart);
+	if (!instance || instance->clip != clip || start < 0 || end <= start
+	    || end > std::min<int32_t>(clip->loopLength, instance->pos + instance->length - ghostFocusPosition.loopStart)) {
+		return GhostEditResult::OUTSIDE;
+	}
+	int32_t repeat = (ghostFocusPosition.loopStart - ghostInstanceStart) / clip->loopLength;
+	auto* row = clip->getNoteRowForYNote(pitch);
+	SequenceDirection direction = row ? row->sequenceDirectionMode : SequenceDirection::OBEY_PARENT;
+	if (playsBackward(clip->sequenceDirectionMode, repeat)
+	    || (direction != SequenceDirection::OBEY_PARENT && playsBackward(direction, repeat))
+	    || (row && row->loopLengthIfIndependent && row->loopLengthIfIndependent != clip->loopLength)) {
+		return GhostEditResult::SOURCE_ONLY;
+	}
+	return GhostEditResult::EDITABLE;
+}
+
+InstrumentClipView::GhostEditResult InstrumentClipView::ghostPadEdit(int32_t x, int32_t y) {
 	int32_t left = getPosFromSquare(x);
 	int32_t right = getPosFromSquare(x + 1);
-	int32_t repeat = (ghostFocusPosition.loopStart - ghostInstanceStart) / clip->loopLength;
-	if (!instance || left < 0
-	    || right > std::min<int32_t>(clip->loopLength, instance->pos + instance->length - ghostFocusPosition.loopStart)
-	    || right > ghostPageEnd() - ghostFocusPosition.loopStart || right <= left
-	    || playsBackward(clip->sequenceDirectionMode, repeat)) {
-		return false;
+	if (right > ghostPageEnd() - ghostFocusPosition.loopStart) {
+		return GhostEditResult::OUTSIDE;
 	}
-	auto* row = clip->getNoteRowForYNote(clip->getYNoteFromYDisplay(y, currentSong));
-	if (!row) {
-		return true;
+	return ghostSourceEdit(getCurrentInstrumentClip()->getYNoteFromYDisplay(y, currentSong), left, right);
+}
+
+bool InstrumentClipView::ghostPadEditable(int32_t x, int32_t y) {
+	return ghostPadEdit(x, y) == GhostEditResult::EDITABLE;
+}
+
+void InstrumentClipView::showGhostSourceOnly() {
+	display->displayPopup(display->haveOLED() ? "Edit in source clip" : "CLIP");
+}
+
+void InstrumentClipView::editableGhostColumns(int32_t& first, int32_t& last, bool& fullPage) {
+	first = last = -1;
+	fullPage = true;
+	for (int32_t x = 0; x < kDisplayWidth; ++x) {
+		if (ghostPageOffset(x) == ghostPageOffset(x + 1)) {
+			continue; // Triplet spacers are never playable.
+		}
+		bool editable = false;
+		for (int32_t y = 0; y < kDisplayHeight && !editable; ++y) {
+			editable = ghostPadEditable(x, y);
+		}
+		if (editable) {
+			if (first < 0) {
+				first = x;
+			}
+			last = x;
+		}
+		fullPage &= editable;
 	}
-	SequenceDirection direction = row->sequenceDirectionMode;
-	if (direction != SequenceDirection::OBEY_PARENT && playsBackward(direction, repeat)) {
-		return false;
-	}
-	return !row->loopLengthIfIndependent || row->loopLengthIfIndependent == clip->loopLength;
+}
+
+void InstrumentClipView::startGhostCue(GhostCue cue) {
+	ghostCue = cue;
+	ghostCuePending = cue != GhostCue::NONE;
+	ghostCueLevel = 0;
 }
 
 bool InstrumentClipView::ghostWholePageEditable() {
@@ -226,7 +266,7 @@ bool InstrumentClipView::ghostWholePageEditable() {
 	}
 	for (int32_t y = 0; y < kDisplayHeight; ++y) {
 		if (!ghostPadEditable(0, y) || !ghostPadEditable(kDisplayWidth - 1, y)) {
-			display->displayPopup(display->haveOLED() ? "Use source Clip View" : "CLIP");
+			showGhostSourceOnly();
 			return false;
 		}
 	}
@@ -236,7 +276,7 @@ bool InstrumentClipView::ghostWholePageEditable() {
 void InstrumentClipView::setGhostNotesArrangerEntry(int32_t start, int32_t length, int32_t position) {
 	ghostFocusClip = nullptr;
 	ghostFocusPosition = {};
-	ghostPulseActive = false;
+	startGhostCue(GhostCue::NONE);
 	if (start < 0 || length <= 0 || !isPitchedPart(getCurrentClip())) {
 		return;
 	}
@@ -260,8 +300,8 @@ void InstrumentClipView::prepareGhostPage() {
 	        .start;
 	currentSong->xScroll[NAVIGATION_CLIP] = std::max<int32_t>(0, page.pageStart - page.loopStart);
 	ghostEntryPosition = -1;
-	ghostPulseStart = AudioEngine::audioSampleTimer;
-	ghostPulseActive = ghostPulseLit = true;
+	startGhostCue(GhostCue::ENTRY);
+	renderUIsForOled();
 }
 
 int32_t InstrumentClipView::ghostNotesArrangerPlaybackPosition() {
@@ -277,7 +317,7 @@ bool InstrumentClipView::returnFromGhostPage() {
 	return true;
 }
 
-void InstrumentClipView::updateGhostPageFocus(ClipInstance& instance, int32_t loopStart) {
+void InstrumentClipView::updateGhostPageFocus(ClipInstance& instance, int32_t loopStart, bool showFocus) {
 	auto* clip = static_cast<InstrumentClip*>(instance.clip);
 	int32_t bottomPitch = getCurrentInstrumentClip()->getYNoteFromYDisplay(0, currentSong);
 	if (auto* action = actionLogger.firstAction[BEFORE]) {
@@ -292,8 +332,14 @@ void InstrumentClipView::updateGhostPageFocus(ClipInstance& instance, int32_t lo
 	clip->yScroll = clip->getYVisualFromYNote(bottomPitch, currentSong);
 	opened();
 	renderUIsForOled();
-	if (display->have7SEG()) {
-		display->displayPopup(clip->isArrangementOnlyClip() ? "UNIQ" : "SHRD");
+	if (showFocus) {
+		int32_t first, last;
+		bool fullPage;
+		editableGhostColumns(first, last, fullPage);
+		startGhostCue(!fullPage && first >= 0 ? GhostCue::EDIT_SPAN : GhostCue::NONE);
+		if (display->have7SEG()) {
+			display->displayPopup(clip->isArrangementOnlyClip() ? "UNIQ" : "SHRD");
+		}
 	}
 }
 
@@ -362,35 +408,146 @@ bool InstrumentClipView::navigateGhostPage(int32_t offset) {
 	if (!zooming) {
 		page.referenceTick = page.pageStart;
 	}
-	ghostPulseActive = ghostPulseLit = false;
+	startGhostCue(GhostCue::NONE);
 	auto* instance = instanceAt(getCurrentClip()->output, ghostInstanceStart);
 	if (!instance || instance->pos >= ghostPageEnd() || instance->pos + instance->length <= page.pageStart) {
 		instance = instanceAt(page.entryOutput, page.entryStart);
 	}
 	if (instance && isPitchedPart(instance->clip)) {
-		updateGhostPageFocus(*instance, editableLoop(*instance, page.pageStart, ghostPageEnd()));
+		updateGhostPageFocus(*instance, editableLoop(*instance, page.pageStart, ghostPageEnd()), false);
+	}
+	if (zooming) {
+		if (display->have7SEG()) {
+			displayZoomLevel();
+		}
+		else {
+			display->cancelPopup();
+		}
+	}
+	else {
+		showGhostPagePosition();
 	}
 	return true;
 }
+
+void InstrumentClipView::showGhostPagePosition() {
+	if (display->have7SEG()) {
+		displayNumberOfBarsAndBeats(ghostFocusPosition.pageStart, 1, true, "FAR");
+	}
+	else {
+		renderUIsForOled();
+	}
+}
+
+namespace {
+
+void formatSongTime(char* buffer, size_t size, int32_t tick, uint32_t bar) {
+	uint32_t position = tick;
+	uint32_t beat = bar / 4;
+	uint32_t sub = bar / 16;
+	auto measure = static_cast<unsigned long>(position / bar + 1);
+	auto beatInBar = static_cast<unsigned long>((position % bar) / beat + 1);
+	if (position % beat == 0) {
+		snprintf(buffer, size, "%lu.%lu", measure, beatInBar);
+	}
+	else {
+		auto subdivision = static_cast<unsigned long>((position % beat) / sub + 1);
+		auto remainder = static_cast<unsigned long>(position % sub);
+		if (remainder) {
+			snprintf(buffer, size, "%lu.%lu.%lu+%lu", measure, beatInBar, subdivision, remainder);
+		}
+		else {
+			snprintf(buffer, size, "%lu.%lu.%lu", measure, beatInBar, subdivision);
+		}
+	}
+}
+
+} // namespace
 
 bool InstrumentClipView::renderGhostPageOLED(deluge::hid::display::oled_canvas::Canvas& canvas) {
 	if (!inGhostPage()) {
 		return false;
 	}
 	view.displayOutputName(getCurrentClip()->output, false);
-	const char* label = getCurrentClip()->isArrangementOnlyClip() ? "Unique" : "Shared";
-	canvas.drawStringCentred(label, OLED_MAIN_TOPMOST_PIXEL + (OLED_MAIN_HEIGHT_PIXELS == 64 ? 44 : 31), kTextSpacingX,
-	                         kTextSpacingY);
+	char position[32];
+	uint32_t bar = currentSong->getBarLength();
+	formatSongTime(position, sizeof(position), ghostFocusPosition.pageStart, bar);
+	char zoom[24];
+	uint32_t width = ghostPageOffset(1);
+	if (width && width < bar && bar % width == 0) {
+		snprintf(zoom, sizeof(zoom), "1/%lu", static_cast<unsigned long>(bar / width));
+	}
+	else if (width >= bar && width % bar == 0) {
+		snprintf(zoom, sizeof(zoom), "%lu bar/col", static_cast<unsigned long>(width / bar));
+	}
+	else {
+		DEF_STACK_STRING_BUF(noteLength, 24);
+		currentSong->getNoteLengthName(noteLength, currentSong->xZoom[NAVIGATION_CLIP], nullptr, false);
+		snprintf(zoom, sizeof(zoom), "%s%s", noteLength.data(), inTripletsView() ? " triplet" : "");
+	}
+	char label[80];
+	snprintf(label, sizeof(label), "Song %s  %s", position, zoom);
+	int32_t timeY = OLED_MAIN_TOPMOST_PIXEL + (OLED_MAIN_HEIGHT_PIXELS == 64 ? 12 : 3);
+	canvas.clearAreaExact(0, timeY, OLED_MAIN_WIDTH_PIXELS - 1, timeY + kTextSpacingY - 1);
+	canvas.drawStringCentredShrinkIfNecessary(label, timeY, kTextSpacingX, kTextSpacingY);
+
+	const char* owner = getCurrentClip()->isArrangementOnlyClip() ? "Unique" : "Shared";
+	int32_t first, last;
+	bool fullPage;
+	editableGhostColumns(first, last, fullPage);
+	if (first < 0) {
+		snprintf(label, sizeof(label), "%s  Edit in source clip", owner);
+	}
+	else if (fullPage) {
+		snprintf(label, sizeof(label), "%s", owner);
+	}
+	else {
+		int32_t start = ghostFocusPosition.pageStart + ghostPageOffset(first);
+		int32_t end = ghostFocusPosition.pageStart + ghostPageOffset(last + 1);
+		if (start % bar == 0 && end % bar == 0) {
+			auto firstBar = static_cast<unsigned long>(start / bar + 1);
+			if (static_cast<uint32_t>(end - start) == bar) {
+				snprintf(label, sizeof(label), "%s  Edit bar %lu", owner, firstBar);
+			}
+			else {
+				snprintf(label, sizeof(label), "%s  Edit %lu-%lu", owner, firstBar,
+				         static_cast<unsigned long>(end / bar));
+			}
+		}
+		else {
+			char lastPosition[32];
+			formatSongTime(position, sizeof(position), start, bar);
+			formatSongTime(lastPosition, sizeof(lastPosition), ghostFocusPosition.pageStart + ghostPageOffset(last),
+			               bar);
+			if (first == last) {
+				snprintf(label, sizeof(label), "%s  Edit %s", owner, position);
+			}
+			else {
+				snprintf(label, sizeof(label), "%s  Edit %s-%s", owner, position, lastPosition);
+			}
+		}
+	}
+	canvas.drawStringCentredShrinkIfNecessary(
+	    label, OLED_MAIN_TOPMOST_PIXEL + (OLED_MAIN_HEIGHT_PIXELS == 64 ? 44 : 31), kTextSpacingX, kTextSpacingY);
 	return true;
 }
 
 void InstrumentClipView::renderGhostPagePlayhead() {
-	if (ghostPulseActive) {
+	if (ghostCue != GhostCue::NONE) {
+		if (ghostCuePending) {
+			ghostPulseStart = AudioEngine::audioSampleTimer;
+			ghostCuePending = false;
+			if (ghostCue == GhostCue::ENTRY) {
+				showGhostPagePosition();
+			}
+		}
 		uint32_t elapsed = AudioEngine::audioSampleTimer - ghostPulseStart;
-		bool lit = elapsed < 22000 && (elapsed < 6000 || elapsed >= 12000);
-		ghostPulseActive = elapsed < 22000;
-		if (lit != ghostPulseLit) {
-			ghostPulseLit = lit;
+		uint8_t level = elapsed < kSampleRate ? 12 - (12 * elapsed / kSampleRate) : 0;
+		if (!level) {
+			ghostCue = GhostCue::NONE;
+		}
+		if (level != ghostCueLevel) {
+			ghostCueLevel = level;
 			uiNeedsRendering(this);
 		}
 	}
@@ -437,7 +594,16 @@ void InstrumentClipView::switchGhostFocus(int8_t offset) {
 			++count;
 		}
 	}
-	if (count < 2 || offset % count == 0) {
+	if (!offset) {
+		return;
+	}
+	if (count < 2) {
+		display->displayPopup(display->haveOLED()
+		                          ? (arrangerPage ? "No other part on this page" : "No other part in this section")
+		                          : "ONE");
+		return;
+	}
+	if (offset % count == 0) {
 		return;
 	}
 	int32_t target = (activeIndex + offset % count + count) % count;
@@ -449,7 +615,8 @@ void InstrumentClipView::switchGhostFocus(int8_t offset) {
 		if (arrangerPage) {
 			auto* instance =
 			    placementOnPage(output, ghostFocusPosition.pageStart, ghostPageEnd(), ghostFocusPosition.referenceTick);
-			updateGhostPageFocus(*instance, editableLoop(*instance, ghostFocusPosition.pageStart, ghostPageEnd()));
+			updateGhostPageFocus(*instance, editableLoop(*instance, ghostFocusPosition.pageStart, ghostPageEnd()),
+			                     true);
 			return;
 		}
 		if (auto* action = actionLogger.firstAction[BEFORE]) {
@@ -538,7 +705,7 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 						if (focused) {
 							bool editable = ghostPadEditable(x, y);
 							RGB colour = strength == 2 ? rowColour[y] : rowTailColour[y];
-							image[y][x] = editable ? colour : colour.adjustFractional(1, 5);
+							image[y][x] = editable ? colour : colour.adjustFractional(1, 10);
 						}
 						else {
 							image[y][x] = strength == 2 ? ghostHead : ghostTail;
@@ -569,20 +736,16 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 			}
 		}
 	}
-	if (inArranger) {
+	if (inArranger && ghostCueLevel) {
 		int32_t bar = currentSong->getBarLength();
 		int32_t pulseBar = ghostFocusPosition.referenceTick / bar * bar;
 		for (int32_t x = 0; x < kDisplayWidth; ++x) {
-			if (ghostPulseLit && starts[x] < pulseBar + bar && ends[x] > pulseBar) {
-				for (int32_t y = 0; y < kDisplayHeight; ++y) {
-					if ((whichRows & (1 << y)) && image[y][x] == deluge::gui::colours::black) {
-						image[y][x] = RGB{8, 8, 8};
-					}
+			bool entryColumn = ghostCue == GhostCue::ENTRY && starts[x] < pulseBar + bar && ends[x] > pulseBar;
+			for (int32_t y = 0; y < kDisplayHeight; ++y) {
+				if ((whichRows & (1 << y)) && image[y][x] == deluge::gui::colours::black
+				    && (entryColumn || (ghostCue == GhostCue::EDIT_SPAN && ghostPadEditable(x, y)))) {
+					image[y][x] = RGB{ghostCueLevel, ghostCueLevel, ghostCueLevel};
 				}
-			}
-			if ((whichRows & 1) && image[0][x] == deluge::gui::colours::black && ghostPadEditable(x, 0)
-			    && (x == 0 || !ghostPadEditable(x - 1, 0) || x == kDisplayWidth - 1 || !ghostPadEditable(x + 1, 0))) {
-				image[0][x] = RGB{7, 12, 7};
 			}
 		}
 	}
