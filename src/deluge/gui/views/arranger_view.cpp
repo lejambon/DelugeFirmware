@@ -1827,7 +1827,9 @@ void ArrangerView::transitionToClipView(ClipInstance* clipInstance) {
 	currentSong->lastClipInstanceEnteredStartPos = clipInstance->pos;
 
 	uint32_t xZoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
-	while ((xZoom >> 1) * kDisplayWidth >= clip->loopLength) {
+	int32_t visibleLength =
+	    currentSong->showGhostNotes && clip->type == ClipType::INSTRUMENT ? clipInstance->length : clip->loopLength;
+	while ((xZoom >> 1) * kDisplayWidth >= visibleLength) {
 		xZoom >>= 1;
 	}
 	currentSong->xZoom[NAVIGATION_CLIP] = xZoom;
@@ -1961,6 +1963,9 @@ void ArrangerView::transitionToClipView(ClipInstance* clipInstance) {
 
 // Returns false if error
 bool ArrangerView::transitionToArrangementEditor() {
+	if (instrumentClipView.returnFromGhostPage()) {
+		return true;
+	}
 
 	Sample* sample;
 

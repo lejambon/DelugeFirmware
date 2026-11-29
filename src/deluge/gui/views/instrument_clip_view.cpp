@@ -264,8 +264,7 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 		syncGhostFocus();
 		currentSong->showGhostNotes = !currentSong->showGhostNotes;
 		if (currentSong->showGhostNotes && ghostEntryPosition >= 0) {
-			setGhostFocusPosition(ghostEntryPosition);
-			ghostEntryPosition = -1;
+			prepareGhostPage();
 		}
 		bool enabled = currentSong->showGhostNotes;
 		display->displayPopup(display->haveOLED() ? (enabled ? "Ghost notes on" : "Ghost notes off")
@@ -764,6 +763,9 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 				}
 				if (Buttons::isButtonPressed(deluge::hid::button::CROSS_SCREEN_EDIT)) {
 					pasteNotes(false);
+				}
+				else if (inGhostPage()) {
+					display->displayPopup(display->haveOLED() ? "Use source Clip View" : "CLIP");
 				}
 				else {
 					// Zoom to max if we weren't already there...
@@ -1920,6 +1922,10 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
                                              0};
 
 ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocity) {
+	if (velocity && x < kDisplayWidth && inGhostPage() && !ghostPadEditable(x, y)) {
+		display->displayPopup(display->haveOLED() ? "Outside editable repetition" : "VIEW");
+		return ActionResult::DEALT_WITH;
+	}
 
 	// Drum Randomizer
 	if (x == 15 && y == 2 && velocity > 0
@@ -6758,6 +6764,14 @@ shiftAllColour:
 static const uint32_t noteNudgeUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON, 0};
 
 ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
+	if (offset && inGhostPage()
+	    && (isNoUIModeActive() || isUIModeActiveExclusively(UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON))) {
+		if (sdRoutineLock) {
+			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+		}
+		navigateGhostPage(offset);
+		return ActionResult::DEALT_WITH;
+	}
 	exitedShortcutOverview = true;
 	uiNeedsRendering(this);
 	if (sdRoutineLock) {
@@ -7446,6 +7460,10 @@ void InstrumentClipView::graphicsRoutine() {
 		return;
 	}
 
+	if (inGhostPage()) {
+		renderGhostPagePlayhead();
+		return;
+	}
 	if (PadLEDs::flashCursor == FLASH_CURSOR_OFF) {
 		return;
 	}
@@ -7638,13 +7656,25 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
 	}
 
 	PadLEDs::renderingLock = true;
-	performActualRender(whichRows, image[0], occupancyMask, currentSong->xScroll[NAVIGATION_CLIP],
-	                    currentSong->xZoom[NAVIGATION_CLIP], kDisplayWidth, kDisplayWidth + kSideBarWidth,
-	                    drawUndefinedArea);
-	render_selected_note_pulse(whichRows, image);
+	if (inGhostPage()) {
+		for (int32_t y = 0; y < kDisplayHeight; ++y) {
+			if (whichRows & (1 << y)) {
+				std::fill_n(image[y], kDisplayWidth, colours::black);
+				if (occupancyMask) {
+					std::fill_n(occupancyMask[y], kDisplayWidth, 0);
+				}
+			}
+		}
+	}
+	else {
+		performActualRender(whichRows, image[0], occupancyMask, currentSong->xScroll[NAVIGATION_CLIP],
+		                    currentSong->xZoom[NAVIGATION_CLIP], kDisplayWidth, kDisplayWidth + kSideBarWidth,
+		                    drawUndefinedArea);
+	}
 	if (getCurrentUI() == this && currentSong->showGhostNotes) {
 		renderGhostNotes(whichRows, image, occupancyMask);
 	}
+	render_selected_note_pulse(whichRows, image);
 	PadLEDs::renderingLock = false;
 
 	return true;

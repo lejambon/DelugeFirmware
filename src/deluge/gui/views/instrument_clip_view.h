@@ -70,6 +70,8 @@ static constexpr const char* PATTERN_FILE_VERSION = "0.0.1";
 
 enum class NudgeMode { QUANTIZE, QUANTIZE_ALL };
 
+class ClipInstance;
+
 class InstrumentClipView final : public ClipView, public InstrumentClipMinder {
 public:
 	InstrumentClipView();
@@ -196,7 +198,12 @@ public:
 	void notifyPlaybackBegun() override;
 	void openedInBackground();
 	void setGhostNotesArrangerEntry(int32_t start, int32_t length, int32_t position);
-	int32_t ghostNotesArrangerPlaybackOffset(int32_t localScroll);
+	bool returnFromGhostPage();
+	using TimelineView::getPosFromSquare;
+	using TimelineView::getSquareFromPos;
+	int32_t getPosFromSquare(int32_t square, int32_t localScroll = -1) const override;
+	int32_t getSquareFromPos(int32_t pos, bool* rightOnSquare = nullptr, int32_t localScroll = -1) override;
+	int32_t ghostNotesArrangerPlaybackPosition();
 	deluge::gui::composition::GhostFocusPosition getGhostFocusPosition();
 	void restoreGhostFocusPosition(deluge::gui::composition::GhostFocusPosition position);
 	bool renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
@@ -240,7 +247,9 @@ public:
 	// made these public so they can be accessed by the automation clip view
 
 	void renderOLED(deluge::hid::display::oled_canvas::Canvas& canvas) override {
-		InstrumentClipMinder::renderOLED(canvas);
+		if (!renderGhostPageOLED(canvas)) {
+			InstrumentClipMinder::renderOLED(canvas);
+		}
 	}
 
 	CopiedParamAutomation copiedParamAutomation{};
@@ -364,7 +373,19 @@ private:
 	bool ghostSelectPressed = false;
 
 	void syncGhostFocus();
-	void setGhostFocusPosition(int32_t position);
+	uint32_t ghostPulseStart = 0;
+	bool ghostPulseActive = false;
+	bool ghostPulseLit = false;
+
+	bool inGhostPage() const;
+	int32_t ghostPageOffset(int32_t column) const;
+	int32_t ghostPageEnd() const;
+	bool ghostPadEditable(int32_t x, int32_t y);
+	bool navigateGhostPage(int32_t offset);
+	void prepareGhostPage();
+	void updateGhostPageFocus(ClipInstance& instance, int32_t loopStart);
+	void renderGhostPagePlayhead();
+	bool renderGhostPageOLED(deluge::hid::display::oled_canvas::Canvas& canvas);
 	void switchGhostFocus(int8_t offset);
 	void renderGhostNotes(uint32_t whichRows, RGB image[][kDisplayWidth + kSideBarWidth],
 	                      uint8_t occupancyMask[][kDisplayWidth + kSideBarWidth]);

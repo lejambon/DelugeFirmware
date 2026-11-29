@@ -20,3 +20,9 @@ static_assert(fitsBetween(96, 96, 96, 192));
 static_assert(!fitsBetween(95, 96, 96, 192));
 static_assert(!fitsBetween(96, 97, 96, 192));
 static_assert(!fitsBetween(96, 0, 96, 192));
+
+using deluge::gui::composition::pageContaining;
+static_assert(pageContaining(384, 384, 384) == 384);
+static_assert(pageContaining(384, 480, 384) == 384);
+static_assert(pageContaining(384, 864, 384) == 768);
+static_assert(pageContaining(384, 1151, 384) == 768);
