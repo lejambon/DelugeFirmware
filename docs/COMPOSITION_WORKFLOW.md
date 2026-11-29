@@ -33,7 +33,7 @@ before switching off. Start the exercise in a new song.
 
 1. Open Chords from Session. Hold **Cross-Screen**, click **Select**, then
    release both. Expect **Ghost notes on** or **GHST**. The focused clip's
-   notes are bright. Other pitches in view use dim track colours.
+   notes are bright. Other parts use dim white, with darker note tails.
 2. Page to the third bar. Hold **Cross-Screen** and turn **Select** until
    you reach Bass. Its editable one-bar source becomes bright. The ghost
    context still corresponds to the third repetition. Turn back to Chords
@@ -43,15 +43,24 @@ before switching off. Start the exercise in a new song.
    while pressing and turning **Vertical** one detent down to move the
    note down an octave. If the result is offscreen, turn **Vertical**
    without pressing it to find it again.
-4. Tap **Learn** to copy. If the selection stays active with the transpose
-   pending, clicking **Vertical** confirms it. Hold **Cross-Screen** and
-   turn **Select** to focus Bass. Scroll the bottom visible row to the
-   destination pitch and the left edge to the destination beat. Hold
-   **Shift + Learn** and click **Horizontal**. The selected note appears
-   in Bass. A selection paste replaces notes in the pasted span, so use
-   an empty destination cell for this exercise. If you want to move the
-   note completely, refocus Chords and delete the bright source note.
-5. Try adding a note on a dim ghost pad within the active clip. The new
+4. Tap **Learn** to copy. Expect **Copied … in place** or **INPL**.
+   If the selection stays active, click **Vertical** to confirm the
+   transpose. Hold **Cross-Screen** and turn **Select** to focus Bass.
+   Put an unrelated Bass note on the same beat at a different pitch.
+5. Scroll pitches away from the copied note and change zoom. Hold
+   **Shift + Cross-Screen** and click **Horizontal** to paste gently.
+   Return to the copied pitch and beat. The note appears at the exact
+   pitch and clip position it had in Chords. The unrelated note stays.
+6. Try the gentle paste again. Expect **Notes overlap** or **OVLP**.
+   Change the length of the Bass note, then hold **Shift + Learn** and
+   click **Horizontal** to overwrite. The copied duration comes back.
+   A sustain on the same pitch can be replaced if it overlaps, even if
+   it starts earlier. Other pitches and gaps stay intact. **Back** undoes
+   one paste. If you want to move the note completely, refocus Chords and
+   delete the bright source note.
+7. **Learn + click Horizontal** copies the visible page. A page copy
+   still pastes relative to the destination viewport.
+8. Try adding a note on a dim ghost pad within the active clip. The new
    bright note belongs to the active clip. Switch to the referenced part
    to verify that its source note is still present.
 
@@ -90,11 +99,13 @@ before switching off. Start the exercise in a new song.
    and **Unique** on OLED, or **UNIQ** on the numeric display. Shared
    sources show **Shared** or **SHRD** when you focus them.
 3. Return with **Song**. Hold the head of the second Bass instance and
-   turn **Horizontal** to move it one bar later. Enter the Chords
-   placement again near bar 5. Bass ghosts now begin at bar 6. When you
-   cycle focus at bar 5, Bass has no placement there. Zoom the Arranger
-   so each bar spans at least two columns, and use tail pads to inspect
-   the exact bar. Open near bar 6 and Bass can be focused again.
+   turn **Horizontal** to move it one bar later. Open Chords from a tail
+   pad in bar 5 or 6. At four bars per screen, both open bars 5–8.
+   The entry bar briefly pulses, and Bass ghosts are visible in bars 6–8.
+   Hold **Cross-Screen** and turn **Select** to focus Bass. The page stays
+   in place. Bar 6 is bright and editable. Bars 7–8 show dim repeats
+   that update when you edit bar 6. The OLED name and **Shared** status
+   should remain visible after you release the controls.
 4. Add a note to that Bass placement, switch focus to Chords, and press
    **Back**. Undo brings you back to the Bass source and its placement.
    Press **Song** to return to the same region of Arranger.
@@ -106,10 +117,23 @@ before switching off. Start the exercise in a new song.
 6. Save the exercise song and reopen it. The placements and variation
    are part of the song. Toggle ghost notes on again to inspect them.
 
-Ghosts show programmed notes. The edit ruler follows the focused clip's
-source pattern, so a row with its own loop length or direction still uses
-its normal editable positions. Section placement gives looping clips a
-common duration. A clip set to play once ends after its first pass.
+## 5. Check paging on a longer placement
+
+1. On a copy of the exercise song, extend a Chords placement to eight
+   bars with room on its track. At four bars per screen, tap a tail pad
+   in its sixth bar. Expect the second page, placement bars 5–8, and a
+   brief pulse on the tapped bar.
+2. Turn **Horizontal** left to the first page and right to the second.
+   Horizontal ranges over the Chords placement you opened, even
+   after focusing Bass. If Bass goes out of view on the next page,
+   focus returns to Chords. **Song** returns to the corresponding
+   area of normal Arranger.
+
+The bright repeat is the edit target. Dim repeat pads show linked notes
+and reject direct edits. If a reversed pass or independently timed row
+can't map safely to source editing, use **Cross-Screen + click Select**
+to turn ghosts off and work in the normal clip editor. A clip set to
+play once ends after its first pass.
 
 ## Optional MIDI and audio pass
 
