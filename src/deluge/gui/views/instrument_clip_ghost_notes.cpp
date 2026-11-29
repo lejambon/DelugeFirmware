@@ -327,7 +327,7 @@ bool InstrumentClipView::ghostOverwriteRowsEditable(int32_t start, int32_t end) 
 			const auto* note = row->notes.getElement(index);
 			int64_t noteEnd = static_cast<int64_t>(note->pos) + note->length;
 			// clearArea repeats its window at the clip loop interval on longer rows.
-			int64_t windowStart = note->pos / clip->loopLength * clip->loopLength + start;
+			int64_t windowStart = static_cast<int64_t>(note->pos / clip->loopLength) * clip->loopLength + start;
 			if (note->pos >= windowStart + (end - start)) {
 				windowStart += clip->loopLength;
 			}
@@ -361,9 +361,14 @@ bool InstrumentClipView::ghostNudgeEditable(int32_t offset) {
 		if (!requireGhostSourceEdit(row->y, note->pos, static_cast<int64_t>(note->pos) + note->length)) {
 			return false;
 		}
-		int32_t target = (note->pos + offset + clip->loopLength) % clip->loopLength;
-		int32_t length = note->length;
-		if (!requireGhostSourceEdit(row->y, target, static_cast<int64_t>(target) + length)) {
+		int32_t target = note->pos + offset;
+		if (target < 0) {
+			target += clip->loopLength;
+		}
+		else if (target >= clip->loopLength) {
+			target -= clip->loopLength;
+		}
+		if (!requireGhostSourceEdit(row->y, target, static_cast<int64_t>(target) + note->length)) {
 			return false;
 		}
 	}
