@@ -73,6 +73,12 @@ void ActionLogger::deleteLastActionIfEmpty() {
 	}
 }
 
+void ActionLogger::discardAction(Action* action) {
+	if (action && firstAction[BEFORE] == action) {
+		deleteLastAction();
+	}
+}
+
 void ActionLogger::deleteLastAction() {
 	Action* toDelete = firstAction[BEFORE];
 
@@ -83,12 +89,14 @@ void ActionLogger::deleteLastAction() {
 	delugeDealloc(toDelete);
 }
 
-Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addToExistingIfPossible) {
+Action* ActionLogger::getNewAction(ActionType newActionType, ActionAddition addToExistingIfPossible, bool discardRedo) {
 
 	if (!currentSong) {
 		return nullptr;
 	}
-	deleteLog(AFTER);
+	if (discardRedo) {
+		deleteLog(AFTER);
+	}
 
 	// If not on a View, not allowed!
 	// Exception for sound editor note editor UI which can edit notes on the grid
