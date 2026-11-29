@@ -217,6 +217,9 @@ void RuntimeFeatureSettings::init() {
 	    {l10n::getView(STRING_FOR_SHORTCUT_OVERLAY_MENU_AND_CLIP),
 	     static_cast<uint32_t>(RuntimeFeatureStateShortcutOverlay::MenuAndClip)},
 	};
+
+	SetupOnOffSetting(settings[RuntimeFeatureSettingType::GhostNotes], STRING_FOR_COMMUNITY_FEATURE_GHOST_NOTES,
+	                  "ghostNotes", RuntimeFeatureStateToggle::Off);
 }
 
 void RuntimeFeatureSettings::factoryReset(bool showPopup) {

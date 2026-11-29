@@ -38,8 +38,4 @@ constexpr LoopPosition loopPositionAt(int32_t tick, int32_t placementStart, int3
 	return {tick - phase, phase};
 }
 
-constexpr bool fitsBetween(int32_t start, int32_t length, int32_t previousEnd, int32_t nextStart) {
-	return start >= previousEnd && length > 0 && length <= nextStart - start;
-}
-
 } // namespace deluge::gui::composition

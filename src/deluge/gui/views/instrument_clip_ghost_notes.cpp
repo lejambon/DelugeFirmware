@@ -170,8 +170,9 @@ void InstrumentClipView::restoreGhostFocusPosition(deluge::gui::composition::Gho
 }
 
 bool InstrumentClipView::inGhostPage() const {
-	return currentSong && getCurrentUI() == this && currentSong->showGhostNotes && ghostFocusPosition.entryOutput
-	       && ghostFocusClip == getCurrentClip() && ghostInstanceStart == currentSong->lastClipInstanceEnteredStartPos;
+	return currentSong && getCurrentUI() == this && currentSong->areGhostNotesVisible()
+	       && ghostFocusPosition.entryOutput && ghostFocusClip == getCurrentClip()
+	       && ghostInstanceStart == currentSong->lastClipInstanceEnteredStartPos;
 }
 
 int32_t InstrumentClipView::ghostPageOffset(int32_t column) const {
@@ -285,7 +286,7 @@ void InstrumentClipView::setGhostNotesArrangerEntry(int32_t start, int32_t lengt
 	ghostFocusPosition.entryStart = start;
 	ghostFocusPosition.entryEnd = start + length;
 	ghostEntryPosition = std::clamp<int32_t>(position, start, start + length - 1);
-	if (currentSong->showGhostNotes) {
+	if (currentSong->areGhostNotesVisible()) {
 		prepareGhostPage();
 	}
 }

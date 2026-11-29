@@ -111,9 +111,6 @@ void ArrangerView::renderOLED(deluge::hid::display::oled_canvas::Canvas& canvas)
 			stemExport.displayStemExportProgressOLED(StemExportType::TRACK);
 		}
 	}
-	else if (sectionToPlace >= 0) {
-		renderSectionPlacementOLED(canvas);
-	}
 	else if (currentUIMode == UI_MODE_HOLDING_ARRANGEMENT_ROW_AUDITION) {
 		Output* output = outputsOnScreen[yPressedEffective];
 		view.displayOutputName(output);
@@ -198,21 +195,6 @@ ActionResult ArrangerView::buttonAction(deluge::hid::Button b, bool on, bool inC
 	// when stem export process has started,
 	// do not action anybutton presses except BACK to cancel the process
 	if (b != BACK && stemExport.processStarted) {
-		return ActionResult::DEALT_WITH;
-	}
-
-	if (sectionToPlace >= 0 && b != X_ENC && b != Y_ENC && b != SHIFT) {
-		if (on && (b == BACK || b == SELECT_ENC)) {
-			if (inCardRoutine || sdRoutineLock) {
-				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
-			}
-			if (b == BACK) {
-				endSectionPlacement();
-			}
-			else {
-				commitSectionPlacement();
-			}
-		}
 		return ActionResult::DEALT_WITH;
 	}
 
@@ -981,13 +963,6 @@ void ArrangerView::auditionEnded() {
 }
 
 ActionResult ArrangerView::padAction(int32_t x, int32_t y, int32_t velocity) {
-	if (sectionToPlace >= 0) {
-		if (velocity && x < kDisplayWidth) {
-			sectionPlacementStart = std::clamp<int32_t>(getPosFromSquare(x), 0, kMaxSequenceLength - 1);
-			showSectionPlacement();
-		}
-		return ActionResult::DEALT_WITH;
-	}
 	if (sdRoutineLock) {
 		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 	}
@@ -1830,8 +1805,9 @@ void ArrangerView::transitionToClipView(ClipInstance* clipInstance) {
 	currentSong->lastClipInstanceEnteredStartPos = clipInstance->pos;
 
 	uint32_t xZoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
-	int32_t visibleLength =
-	    currentSong->showGhostNotes && clip->type == ClipType::INSTRUMENT ? clipInstance->length : clip->loopLength;
+	int32_t visibleLength = currentSong->areGhostNotesVisible() && clip->type == ClipType::INSTRUMENT
+	                            ? clipInstance->length
+	                            : clip->loopLength;
 	while ((xZoom >> 1) * kDisplayWidth >= visibleLength) {
 		xZoom >>= 1;
 	}
@@ -2253,10 +2229,6 @@ bool ArrangerView::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth 
 	    doActualRender(currentSong->xScroll[NAVIGATION_ARRANGEMENT], currentSong->xZoom[NAVIGATION_ARRANGEMENT],
 	                   whichRows, &image[0][0], occupancyMask, kDisplayWidth, kDisplayWidth + kSideBarWidth);
 
-	if (sectionToPlace >= 0 && sectionPlacementStart >= 0) {
-		renderSectionPlacement(whichRows, image, occupancyMask);
-	}
-
 	// Add negative region indicator when dragging clip instances left to the start
 	if (isUIModeActive(UI_MODE_HOLDING_ARRANGEMENT_ROW) && currentSong->xScroll[NAVIGATION_ARRANGEMENT] < 0) {
 
@@ -2528,13 +2500,6 @@ ActionResult ArrangerView::timerCallback() {
 }
 
 void ArrangerView::selectEncoderAction(int8_t offset) {
-	if (sectionToPlace >= 0) {
-		int64_t zoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
-		int64_t duration = sectionPlacementLength + offset * zoom;
-		sectionPlacementLength = std::clamp<int64_t>(duration, 1, kMaxSequenceLength);
-		showSectionPlacement(true);
-		return;
-	}
 
 	Output* output = outputsOnScreen[yPressedEffective];
 
@@ -2830,10 +2795,6 @@ ActionResult ArrangerView::horizontalEncoderAction(int32_t offset) {
 	// Or shift presssed - extend or delete time
 	else if (Buttons::isShiftButtonPressed()) {
 
-		if (sectionToPlace >= 0) {
-			return ActionResult::DEALT_WITH;
-		}
-
 		// Disallow while arranger playback active - we'd be battling autoscroll and stuff
 		if (isNoUIModeActive()) {
 
@@ -2995,8 +2956,7 @@ ActionResult ArrangerView::horizontalScrollOneSquare(int32_t direction) {
 	// Calculate max scroll bounds
 	int32_t max_scroll = static_cast<int32_t>(getMaxLength()) - 1 + static_cast<int32_t>(xZoom);
 	int32_t screen_width = static_cast<int32_t>(xZoom) << kDisplayWidthMagnitude;
-	max_scroll = sectionToPlace >= 0 ? kMaxSequenceLength - screen_width
-	                                 : std::clamp(max_scroll, int32_t{0}, kMaxSequenceLength - screen_width);
+	max_scroll = std::clamp(max_scroll, int32_t{0}, kMaxSequenceLength - screen_width);
 
 	int32_t new_x_scroll = currentSong->xScroll[NAVIGATION_ARRANGEMENT] + scroll_amount;
 
@@ -3144,9 +3104,6 @@ static const uint32_t verticalEncoderUIModes[] = {UI_MODE_HOLDING_ARRANGEMENT_RO
 ActionResult ArrangerView::verticalEncoderAction(int32_t offset, bool inCardRoutine) {
 
 	if (Buttons::isButtonPressed(deluge::hid::button::Y_ENC)) {
-		if (sectionToPlace >= 0) {
-			return ActionResult::DEALT_WITH;
-		}
 		if (currentUIMode == UI_MODE_NONE) {
 			currentSong->commandTranspose(offset);
 		}

@@ -37,9 +37,8 @@ public:
 	ActionLogger();
 
 	// warning - super not thread safe
-	Action* getNewAction(ActionType newActionType, ActionAddition addToExistingIfPossible = ActionAddition::NOT_ALLOWED,
-	                     bool discardRedo = true);
-	void discardAction(Action* action);
+	Action* getNewAction(ActionType newActionType,
+	                     ActionAddition addToExistingIfPossible = ActionAddition::NOT_ALLOWED);
 	void recordUnautomatedParamChange(ModelStackWithAutoParam const* modelStack,
 	                                  ActionType actionType = ActionType::PARAM_UNAUTOMATED_VALUE_CHANGE);
 	void recordSwingChange(int8_t swingBefore, int8_t swingAfter);
