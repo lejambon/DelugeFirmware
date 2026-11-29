@@ -172,6 +172,12 @@ void InstrumentClipView::focusRegained() {
 
 	InstrumentClipMinder::focusRegained();
 
+	// The Community Features switch may have been enabled while this placement was open.
+	if (ghostEntryPosition >= 0 && currentSong->areGhostNotesVisible() && ghostFocusClip == getCurrentClip()
+	    && ghostInstanceStart == currentSong->lastClipInstanceEnteredStartPos) {
+		prepareGhostPage();
+	}
+
 	setLedStates();
 }
 
