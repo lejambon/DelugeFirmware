@@ -282,7 +282,8 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 			cancelSelectionEdit();
 			return ActionResult::DEALT_WITH;
 		}
-		if (b == Y_ENC && on && getCurrentOutputType() != OutputType::KIT && isNoUIModeActive()
+		if (b == Y_ENC && on && runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::NoteSelection)
+		    && getCurrentOutputType() != OutputType::KIT && isNoUIModeActive()
 		    && (selectionActive || !Buttons::isButtonPressed(SHIFT)) && !Buttons::isButtonPressed(X_ENC)) {
 			selectionEncoderHeld = true;
 			selectionEncoderUsed = false;
@@ -1364,8 +1365,11 @@ ramError:
 	if (copyToFile) {
 		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PATTERN_SAVED));
 	}
-	else {
+	else if (runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::NoteSelection)) {
 		display->displayPopup(display->haveOLED() ? "Copied page" : "PAGE");
+	}
+	else {
+		display->displayPopup(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NOTES_COPIED));
 	}
 }
 
@@ -1543,6 +1547,9 @@ void InstrumentClipView::pasteNotes(bool overwriteExisting, bool pasteFromFile, 
 	}
 
 	if (copiedSelectionTiming && !pasteFromFile) {
+		if (!runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::NoteSelection)) {
+			return;
+		}
 		pasteSelectedNotes(overwriteExisting, selectedDrumOnly);
 		return;
 	}
