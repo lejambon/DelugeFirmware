@@ -534,6 +534,9 @@ bool InstrumentClipView::renderGhostPageOLED(deluge::hid::display::oled_canvas::
 }
 
 void InstrumentClipView::renderGhostPagePlayhead() {
+	if (isUIModeActive(UI_MODE_EXPLODE_ANIMATION) || isUIModeActive(UI_MODE_ANIMATION_FADE)) {
+		return;
+	}
 	if (ghostCue != GhostCue::NONE) {
 		if (ghostCuePending) {
 			ghostPulseStart = AudioEngine::audioSampleTimer;
