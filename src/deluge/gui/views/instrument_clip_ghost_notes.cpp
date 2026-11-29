@@ -4,10 +4,14 @@
  */
 
 #include "gui/colour/colour.h"
+#include "gui/ui/ui.h"
+#include "gui/views/arranger_view.h"
 #include "gui/views/composition_timing.h"
 #include "gui/views/instrument_clip_view.h"
 #include "gui/views/view.h"
+#include "hid/buttons.h"
 #include "hid/display/display.h"
+#include "hid/led/pad_leds.h"
 #include "model/action/action_logger.h"
 #include "model/clip/clip_instance.h"
 #include "model/clip/instrument_clip.h"
@@ -16,6 +20,9 @@
 #include "model/note/note.h"
 #include "model/note/note_row.h"
 #include "model/song/song.h"
+#include "playback/mode/arrangement.h"
+#include "playback/playback_handler.h"
+#include "processing/engines/audio_engine.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -132,8 +139,8 @@ int32_t ghostCoverage(NoteRow& row, int32_t first, int32_t end, int32_t length, 
 	return coverage;
 }
 
-constexpr std::array ghostColours{RGB{63, 29, 3}, RGB{7, 32, 65},  RGB{44, 8, 63},
-                                  RGB{8, 56, 32}, RGB{64, 12, 23}, RGB{40, 55, 5}};
+constexpr RGB ghostHead{19, 19, 19};
+constexpr RGB ghostTail{7, 7, 7};
 
 } // namespace
 
@@ -144,9 +151,9 @@ void InstrumentClipView::syncGhostFocus() {
 		ghostFocusClip = clip;
 		ghostInstanceStart = start;
 		ghostEntryPosition = -1;
+		ghostFocusPosition = {};
 		ghostFocusPosition.loopStart = std::max<int32_t>(start, 0);
-		ghostFocusPosition.referenceColumn = 0;
-		ghostFocusPosition.referenceOffset = 0;
+		ghostPulseActive = false;
 	}
 }
 
@@ -161,114 +168,259 @@ void InstrumentClipView::restoreGhostFocusPosition(deluge::gui::composition::Gho
 	ghostFocusPosition = position;
 }
 
+bool InstrumentClipView::inGhostPage() const {
+	return currentSong && getCurrentUI() == this && currentSong->showGhostNotes && ghostFocusPosition.entryOutput
+	       && ghostFocusClip == getCurrentClip() && ghostInstanceStart == currentSong->lastClipInstanceEnteredStartPos;
+}
+
+int32_t InstrumentClipView::ghostPageOffset(int32_t column) const {
+	return TimelineView::getPosFromSquare(column, 0, currentSong->xZoom[NAVIGATION_CLIP]);
+}
+
+int32_t InstrumentClipView::ghostPageEnd() const {
+	return std::min<int64_t>(ghostFocusPosition.entryEnd,
+	                         static_cast<int64_t>(ghostFocusPosition.pageStart) + ghostPageOffset(kDisplayWidth));
+}
+
+int32_t InstrumentClipView::getPosFromSquare(int32_t square, int32_t localScroll) const {
+	if (localScroll == -1 && inGhostPage()) {
+		return ghostFocusPosition.pageStart - ghostFocusPosition.loopStart + ghostPageOffset(square);
+	}
+	return TimelineView::getPosFromSquare(square, localScroll);
+}
+
+int32_t InstrumentClipView::getSquareFromPos(int32_t pos, bool* rightOnSquare, int32_t localScroll) {
+	if (localScroll == -1 && inGhostPage()) {
+		return TimelineView::getSquareFromPos(pos - (ghostFocusPosition.pageStart - ghostFocusPosition.loopStart),
+		                                      rightOnSquare, 0, currentSong->xZoom[NAVIGATION_CLIP]);
+	}
+	return TimelineView::getSquareFromPos(pos, rightOnSquare, localScroll);
+}
+
+bool InstrumentClipView::ghostPadEditable(int32_t x, int32_t y) {
+	auto* clip = getCurrentInstrumentClip();
+	auto* instance = instanceAt(clip->output, ghostInstanceStart);
+	int32_t left = getPosFromSquare(x);
+	int32_t right = getPosFromSquare(x + 1);
+	int32_t repeat = (ghostFocusPosition.loopStart - ghostInstanceStart) / clip->loopLength;
+	if (!instance || left < 0
+	    || right > std::min<int32_t>(clip->loopLength, instance->pos + instance->length - ghostFocusPosition.loopStart)
+	    || right > ghostPageEnd() - ghostFocusPosition.loopStart || right <= left
+	    || playsBackward(clip->sequenceDirectionMode, repeat)) {
+		return false;
+	}
+	auto* row = clip->getNoteRowForYNote(clip->getYNoteFromYDisplay(y, currentSong));
+	if (!row) {
+		return true;
+	}
+	SequenceDirection direction = row->sequenceDirectionMode;
+	if (direction != SequenceDirection::OBEY_PARENT && playsBackward(direction, repeat)) {
+		return false;
+	}
+	return !row->loopLengthIfIndependent || row->loopLengthIfIndependent == clip->loopLength;
+}
+
 void InstrumentClipView::setGhostNotesArrangerEntry(int32_t start, int32_t length, int32_t position) {
 	ghostFocusClip = nullptr;
+	ghostFocusPosition = {};
+	ghostPulseActive = false;
 	if (start < 0 || length <= 0 || !isPitchedPart(getCurrentClip())) {
 		return;
 	}
 	syncGhostFocus();
+	ghostFocusPosition.entryOutput = getCurrentClip()->output;
+	ghostFocusPosition.entryStart = start;
+	ghostFocusPosition.entryEnd = start + length;
 	ghostEntryPosition = std::clamp<int32_t>(position, start, start + length - 1);
 	if (currentSong->showGhostNotes) {
-		setGhostFocusPosition(ghostEntryPosition);
-		ghostEntryPosition = -1;
+		prepareGhostPage();
 	}
 }
 
-void InstrumentClipView::setGhostFocusPosition(int32_t position) {
-	auto* clip = getCurrentInstrumentClip();
-	int32_t start = std::max<int32_t>(ghostInstanceStart, 0);
-	auto [loopStart, local] = deluge::gui::composition::loopPositionAt(position, start, clip->loopLength);
+void InstrumentClipView::prepareGhostPage() {
+	auto& page = ghostFocusPosition;
+	page.referenceTick = ghostEntryPosition;
+	page.pageStart =
+	    deluge::gui::composition::pageContaining(page.entryStart, page.referenceTick, ghostPageOffset(kDisplayWidth));
+	page.loopStart =
+	    deluge::gui::composition::loopPositionAt(page.referenceTick, page.entryStart, getCurrentClip()->loopLength)
+	        .start;
+	currentSong->xScroll[NAVIGATION_CLIP] = std::max<int32_t>(0, page.pageStart - page.loopStart);
+	ghostEntryPosition = -1;
+	ghostPulseStart = AudioEngine::audioSampleTimer;
+	ghostPulseActive = ghostPulseLit = true;
+}
+
+int32_t InstrumentClipView::ghostNotesArrangerPlaybackPosition() {
+	return inGhostPage() ? ghostFocusPosition.pageStart : -1;
+}
+
+bool InstrumentClipView::returnFromGhostPage() {
+	if (!inGhostPage()) {
+		return false;
+	}
+	currentSong->xScroll[NAVIGATION_ARRANGEMENT] = ghostFocusPosition.pageStart;
+	changeRootUI(&arrangerView);
+	return true;
+}
+
+void InstrumentClipView::updateGhostPageFocus(ClipInstance& instance, int32_t loopStart) {
+	auto* clip = static_cast<InstrumentClip*>(instance.clip);
+	int32_t bottomPitch = getCurrentInstrumentClip()->getYNoteFromYDisplay(0, currentSong);
+	if (auto* action = actionLogger.firstAction[BEFORE]) {
+		actionLogger.closeAction(action->type);
+	}
+	currentSong->setCurrentClip(clip);
+	currentSong->lastClipInstanceEnteredStartPos = instance.pos;
+	ghostFocusClip = clip;
+	ghostInstanceStart = instance.pos;
 	ghostFocusPosition.loopStart = loopStart;
-	int32_t repeat = (loopStart - start) / clip->loopLength;
-	if (playsBackward(clip->sequenceDirectionMode, repeat)) {
-		local = deluge::gui::composition::reflectTick(local, clip->loopLength);
+	currentSong->xScroll[NAVIGATION_CLIP] = std::max<int32_t>(0, ghostFocusPosition.pageStart - loopStart);
+	clip->yScroll = clip->getYVisualFromYNote(bottomPitch, currentSong);
+	opened();
+	renderUIsForOled();
+	if (display->have7SEG()) {
+		display->displayPopup(clip->isArrangementOnlyClip() ? "UNIQ" : "SHRD");
 	}
-
-	auto& scroll = currentSong->xScroll[NAVIGATION_CLIP];
-	uint32_t zoom = currentSong->xZoom[NAVIGATION_CLIP];
-	int32_t columnOffset = getPosFromSquare(ghostFocusPosition.referenceColumn, 0, zoom);
-	// Keep the beat under the same column if it fits in this source loop.
-	int32_t alignment = inTripletsView() ? currentSong->tripletsLevel * 3 : zoom;
-	int32_t unaligned = std::max<int32_t>(0, local - columnOffset);
-	scroll = unaligned / alignment * alignment;
-	ghostFocusPosition.referenceColumn = std::clamp<int32_t>(getSquareFromPos(local), 0, kDisplayWidth - 1);
-	ghostFocusPosition.referenceOffset =
-	    std::max<int32_t>(0, local - getPosFromSquare(ghostFocusPosition.referenceColumn));
 }
 
-int32_t InstrumentClipView::ghostNotesArrangerPlaybackOffset(int32_t localScroll) {
-	if (!currentSong->showGhostNotes || !isPitchedPart(getCurrentClip())) {
-		return localScroll;
-	}
-	syncGhostFocus();
-	if (ghostInstanceStart < 0) {
-		return localScroll;
-	}
+namespace {
 
-	auto* clip = getCurrentInstrumentClip();
-	auto* instance = instanceAt(clip->output, ghostInstanceStart);
-	if (!instance || instance->clip != clip) {
-		return localScroll;
+int32_t editableLoop(const ClipInstance& instance, int32_t pageStart, int32_t pageEnd) {
+	int32_t start = std::max(pageStart, instance.pos);
+	int32_t length = instance.clip->loopLength;
+	auto first = deluge::gui::composition::loopPositionAt(start, instance.pos, length).start;
+	int32_t next = first + length;
+	if (first < start && static_cast<int64_t>(next) + length <= std::min(pageEnd, instance.pos + instance.length)) {
+		return next;
 	}
+	return first;
+}
 
-	int32_t repeat = (ghostFocusPosition.loopStart - ghostInstanceStart) / clip->loopLength;
-	int32_t local = std::clamp<int32_t>(localScroll, 0, clip->loopLength - 1);
-	if (playsBackward(clip->sequenceDirectionMode, repeat)) {
-		local = deluge::gui::composition::reflectTick(local, clip->loopLength);
+ClipInstance* placementOnPage(Output* output, int32_t first, int32_t end, int32_t reference) {
+	auto& instances = output->clipInstances;
+	ClipInstance* previous = nullptr;
+	for (int32_t i = std::max<int32_t>(0, instances.search(first + 1, LESS)); i < instances.getNumElements(); ++i) {
+		auto* instance = instances.getElement(i);
+		if (instance->pos >= end) {
+			break;
+		}
+		if (!isPitchedPart(instance->clip) || instance->pos + instance->length <= first) {
+			continue;
+		}
+		if (instance->pos + instance->length > reference) {
+			return instance;
+		}
+		previous = instance;
 	}
-	int64_t offset = static_cast<int64_t>(ghostFocusPosition.loopStart - ghostInstanceStart) + local;
-	return std::min<int64_t>(offset, instance->length - 1);
+	return previous;
+}
+
+} // namespace
+
+bool InstrumentClipView::navigateGhostPage(int32_t offset) {
+	using namespace deluge::hid::button;
+	auto& page = ghostFocusPosition;
+	if (Buttons::isShiftButtonPressed()) {
+		return true;
+	}
+	auto& zoom = currentSong->xZoom[NAVIGATION_CLIP];
+	bool zooming = Buttons::isButtonPressed(X_ENC);
+	if (zooming) {
+		if ((offset > 0 && zoom <= 3) || (offset < 0 && zoom >= kMaxZoom)) {
+			return true;
+		}
+		zoom = offset > 0 ? zoom >> 1 : zoom << 1;
+	}
+	int32_t width = ghostPageOffset(kDisplayWidth);
+	auto next = static_cast<int64_t>(page.pageStart);
+	if (zooming) {
+		next = deluge::gui::composition::pageContaining(page.entryStart, page.referenceTick, width);
+	}
+	else {
+		next += static_cast<int64_t>(offset) * width;
+	}
+	int32_t last = deluge::gui::composition::pageContaining(page.entryStart, page.entryEnd - 1, width);
+	int32_t nextStart = std::clamp<int64_t>(next, page.entryStart, last);
+	if (!zooming && nextStart == page.pageStart) {
+		return true;
+	}
+	confirmSelectionEdit();
+	page.pageStart = nextStart;
+	if (!zooming) {
+		page.referenceTick = page.pageStart;
+	}
+	ghostPulseActive = ghostPulseLit = false;
+	auto* instance = instanceAt(getCurrentClip()->output, ghostInstanceStart);
+	if (!instance || instance->pos >= ghostPageEnd() || instance->pos + instance->length <= page.pageStart) {
+		instance = instanceAt(page.entryOutput, page.entryStart);
+	}
+	if (instance && isPitchedPart(instance->clip)) {
+		updateGhostPageFocus(*instance, editableLoop(*instance, page.pageStart, ghostPageEnd()));
+	}
+	return true;
+}
+
+bool InstrumentClipView::renderGhostPageOLED(deluge::hid::display::oled_canvas::Canvas& canvas) {
+	if (!inGhostPage()) {
+		return false;
+	}
+	view.displayOutputName(getCurrentClip()->output, false);
+	const char* label = getCurrentClip()->isArrangementOnlyClip() ? "Unique" : "Shared";
+	canvas.drawStringCentred(label, OLED_MAIN_TOPMOST_PIXEL + (OLED_MAIN_HEIGHT_PIXELS == 64 ? 44 : 31), kTextSpacingX,
+	                         kTextSpacingY);
+	return true;
+}
+
+void InstrumentClipView::renderGhostPagePlayhead() {
+	if (ghostPulseActive) {
+		uint32_t elapsed = AudioEngine::audioSampleTimer - ghostPulseStart;
+		bool lit = elapsed < 22000 && (elapsed < 6000 || elapsed >= 12000);
+		ghostPulseActive = elapsed < 22000;
+		if (lit != ghostPulseLit) {
+			ghostPulseLit = lit;
+			uiNeedsRendering(this);
+		}
+	}
+	int32_t column = 255;
+	if (PadLEDs::flashCursor != FLASH_CURSOR_OFF && playbackHandler.isEitherClockActive()
+	    && arrangement.hasPlaybackActive()) {
+		int32_t tick = arrangement.getLivePos();
+		if (tick >= ghostFocusPosition.pageStart && tick < ghostPageEnd()) {
+			column = TimelineView::getSquareFromPos(tick - ghostFocusPosition.pageStart, nullptr, 0,
+			                                        currentSong->xZoom[NAVIGATION_CLIP]);
+		}
+	}
+	uint8_t columns[kDisplayHeight];
+	uint8_t colours[kDisplayHeight]{};
+	std::fill_n(columns, kDisplayHeight, column >= 0 && column < kDisplayWidth ? column : 255);
+	PadLEDs::setTickSquares(columns, colours);
 }
 
 void InstrumentClipView::switchGhostFocus(int8_t offset) {
 	syncGhostFocus();
 	auto* clip = getCurrentInstrumentClip();
-	int32_t repeat = (ghostFocusPosition.loopStart - std::max<int32_t>(ghostInstanceStart, 0)) / clip->loopLength;
-	int32_t left = getPosFromSquare(ghostFocusPosition.referenceColumn);
-	int32_t right = getPosFromSquare(ghostFocusPosition.referenceColumn + 1);
-	int32_t offsetWithinColumn =
-	    std::clamp<int32_t>(ghostFocusPosition.referenceOffset, 0, std::max<int32_t>(0, right - left - 1));
-	int32_t local = std::min(left + offsetWithinColumn, clip->loopLength - 1);
-	if (playsBackward(clip->sequenceDirectionMode, repeat)) {
-		local = deluge::gui::composition::reflectTick(local, clip->loopLength);
-	}
-	int32_t tick = ghostFocusPosition.loopStart + local;
-	bool inArranger = ghostInstanceStart >= 0;
-	if (inArranger) {
-		auto* current = instanceAt(clip->output, ghostInstanceStart);
-		if (!current || current->clip != clip) {
-			return;
-		}
-		tick = std::min(tick, current->pos + current->length - 1);
-	}
-
-	// Resolve each output at the same time before changing the active clip.
-	auto partForOutput = [&](Output* output, int32_t& start) -> Clip* {
-		start = -1;
-		if (inArranger) {
-			auto* instance = instanceAt(output, tick);
-			if (!instance) {
-				return nullptr;
-			}
-			start = instance->pos;
-			return instance->clip;
+	bool arrangerPage = inGhostPage();
+	auto partForOutput = [&](Output* output) -> Clip* {
+		confirmSelectionEdit();
+		if (arrangerPage) {
+			auto* instance =
+			    placementOnPage(output, ghostFocusPosition.pageStart, ghostPageEnd(), ghostFocusPosition.referenceTick);
+			return instance ? instance->clip : nullptr;
 		}
 		if (output == clip->output) {
 			return clip;
 		}
 		auto* part = sessionPart(output, clip->section);
-		return part && part->launchStyle == LaunchStyle::ONCE && tick >= part->loopLength ? nullptr : part;
+		int32_t position = ghostFocusPosition.loopStart + TimelineView::getPosFromSquare(0);
+		return part && part->launchStyle == LaunchStyle::ONCE && position >= part->loopLength ? nullptr : part;
 	};
 
-	auto* destination = clip;
-	int32_t destinationStart = ghostInstanceStart;
 	int32_t count = 0;
 	int32_t activeIndex = 0;
 	for (auto* output = currentSong->firstOutput; output; output = output->next) {
-		int32_t start;
-		auto* part = partForOutput(output, start);
-		if (isPitchedPart(part)) {
-			if (part == clip && start == ghostInstanceStart) {
+		if (isPitchedPart(partForOutput(output))) {
+			if (output == clip->output) {
 				activeIndex = count;
 			}
 			++count;
@@ -279,46 +431,31 @@ void InstrumentClipView::switchGhostFocus(int8_t offset) {
 	}
 	int32_t target = (activeIndex + offset % count + count) % count;
 	for (auto* output = currentSong->firstOutput; output; output = output->next) {
-		int32_t start;
-		auto* part = partForOutput(output, start);
-		if (isPitchedPart(part) && target-- == 0) {
-			destination = static_cast<InstrumentClip*>(part);
-			destinationStart = start;
-			break;
+		auto* part = partForOutput(output);
+		if (!isPitchedPart(part) || target-- != 0) {
+			continue;
 		}
-	}
-
-	confirmSelectionEdit();
-	// Further edits belong to an independent undo action on the newly focused part.
-	if (auto* action = actionLogger.firstAction[BEFORE]) {
-		actionLogger.closeAction(action->type);
-	}
-	int32_t bottomPitch = clip->getYNoteFromYDisplay(0, currentSong);
-	currentSong->setCurrentClip(destination);
-	currentSong->lastClipInstanceEnteredStartPos = destinationStart;
-	ghostFocusClip = destination;
-	ghostInstanceStart = destinationStart;
-	destination->yScroll = destination->getYVisualFromYNote(bottomPitch, currentSong);
-	setGhostFocusPosition(tick);
-	opened();
-
-	if (inArranger && display->haveOLED()) {
-		char label[48];
-		const char* kind = destination->isArrangementOnlyClip() ? "Unique" : "Shared";
-		if (destination->output->type == OutputType::MIDI_OUT) {
-			int32_t channel = static_cast<NonAudioInstrument*>(destination->output)->getChannel();
-			snprintf(label, sizeof(label), "%s MIDI %ld", kind, static_cast<long>(channel + 1));
+		if (arrangerPage) {
+			auto* instance =
+			    placementOnPage(output, ghostFocusPosition.pageStart, ghostPageEnd(), ghostFocusPosition.referenceTick);
+			updateGhostPageFocus(*instance, editableLoop(*instance, ghostFocusPosition.pageStart, ghostPageEnd()));
+			return;
 		}
-		else {
-			snprintf(label, sizeof(label), "%s %.36s", kind, destination->output->name.get());
+		if (auto* action = actionLogger.firstAction[BEFORE]) {
+			actionLogger.closeAction(action->type);
 		}
-		display->displayPopup(label);
-	}
-	else {
+		int32_t position = ghostFocusPosition.loopStart + TimelineView::getPosFromSquare(0);
+		auto* destination = static_cast<InstrumentClip*>(part);
+		int32_t bottomPitch = clip->getYNoteFromYDisplay(0, currentSong);
+		currentSong->setCurrentClip(destination);
+		syncGhostFocus();
+		auto source = deluge::gui::composition::loopPositionAt(position, 0, destination->loopLength);
+		ghostFocusPosition.loopStart = source.start;
+		currentSong->xScroll[NAVIGATION_CLIP] = source.phase;
+		destination->yScroll = destination->getYVisualFromYNote(bottomPitch, currentSong);
+		opened();
 		view.displayOutputName(destination->output, false, destination);
-		if (inArranger) {
-			display->displayPopup(destination->isArrangementOnlyClip() ? "UNIQ" : "SHRD");
-		}
+		return;
 	}
 }
 
@@ -329,41 +466,36 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 		return;
 	}
 	syncGhostFocus();
-	bool inArranger = ghostInstanceStart >= 0;
-	int32_t repeat = (ghostFocusPosition.loopStart - std::max<int32_t>(ghostInstanceStart, 0)) / active->loopLength;
-	bool backward = playsBackward(active->sequenceDirectionMode, repeat);
-
+	bool inArranger = inGhostPage();
 	std::array<int32_t, kDisplayWidth> starts;
 	std::array<int32_t, kDisplayWidth> ends;
+	int32_t pageStart = inArranger ? ghostFocusPosition.pageStart : ghostFocusPosition.loopStart;
 	for (int32_t x = 0; x < kDisplayWidth; ++x) {
-		int32_t left = getPosFromSquare(x);
-		int32_t right = getPosFromSquare(x + 1);
-		starts[x] = std::clamp<int64_t>(static_cast<int64_t>(ghostFocusPosition.loopStart)
-		                                    + (backward ? active->loopLength - right : left),
-		                                0, kMaxSequenceLength);
-		ends[x] = std::clamp<int64_t>(static_cast<int64_t>(ghostFocusPosition.loopStart)
-		                                  + (backward ? active->loopLength - left : right),
-		                              0, kMaxSequenceLength);
+		int32_t left = inArranger ? ghostPageOffset(x) : getPosFromSquare(x);
+		int32_t right = inArranger ? ghostPageOffset(x + 1) : getPosFromSquare(x + 1);
+		starts[x] = std::min<int64_t>(kMaxSequenceLength, static_cast<int64_t>(pageStart) + left);
+		ends[x] = std::min<int64_t>(kMaxSequenceLength, static_cast<int64_t>(pageStart) + right);
+		if (inArranger) {
+			ends[x] = std::min(ends[x], ghostPageEnd());
+		}
 	}
-	int32_t visibleStart = std::max<int32_t>(0, backward ? starts.back() : starts.front());
-	int32_t visibleEnd = backward ? ends.front() : ends.back();
+	int32_t visibleStart = starts.front();
+	int32_t visibleEnd = ends.back();
 
 	std::array<int32_t, kDisplayHeight> pitches;
 	for (int32_t y = 0; y < kDisplayHeight; ++y) {
 		pitches[y] = active->getYNoteFromYDisplay(y, currentSong);
 	}
 
-	int32_t outputIndex = 0;
-	for (auto* output = currentSong->firstOutput; output; output = output->next, ++outputIndex) {
+	for (auto* output = currentSong->firstOutput; output; output = output->next) {
 		if (output->type != OutputType::SYNTH && output->type != OutputType::MIDI_OUT) {
 			continue;
 		}
-		RGB head = ghostColours[outputIndex % ghostColours.size()];
-		RGB tail = head.adjustFractional(2, 5);
 		auto drawPart = [&](Clip* part, int32_t start, int32_t end) {
-			if (!isPitchedPart(part) || (part == active && (!inArranger || start == ghostInstanceStart))) {
+			if (!isPitchedPart(part) || end <= visibleStart) {
 				return;
 			}
+			bool focused = inArranger && part == active && start == ghostInstanceStart;
 			auto* clip = static_cast<InstrumentClip*>(part);
 			char memory[MODEL_STACK_MAX_SIZE];
 			auto* model = setupModelStackWithSong(memory, currentSong)->addTimelineCounter(clip);
@@ -386,12 +518,20 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 					int32_t first = std::max<int32_t>(start, starts[x]);
 					int32_t last = std::min(end, ends[x]);
 					if (first >= last
-					    || (image[y][x] != deluge::gui::colours::black && image[y][x] != deluge::gui::colours::grey)) {
+					    || (!focused && image[y][x] != deluge::gui::colours::black
+					        && image[y][x] != deluge::gui::colours::grey)) {
 						continue;
 					}
 					int32_t strength = ghostCoverage(*row, first - start, last - start, length, direction, tails);
 					if (strength) {
-						image[y][x] = strength == 2 ? head : tail;
+						if (focused) {
+							bool editable = ghostPadEditable(x, y);
+							RGB colour = strength == 2 ? rowColour[y] : rowTailColour[y];
+							image[y][x] = editable ? colour : colour.adjustFractional(1, 5);
+						}
+						else {
+							image[y][x] = strength == 2 ? ghostHead : ghostTail;
+						}
 						if (occupancyMask) {
 							occupancyMask[y][x] = 64;
 						}
@@ -415,6 +555,23 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 			auto* part = sessionPart(output, active->section);
 			if (part) {
 				drawPart(part, 0, part->launchStyle == LaunchStyle::ONCE ? part->loopLength : visibleEnd);
+			}
+		}
+	}
+	if (inArranger) {
+		int32_t bar = currentSong->getBarLength();
+		int32_t pulseBar = ghostFocusPosition.referenceTick / bar * bar;
+		for (int32_t x = 0; x < kDisplayWidth; ++x) {
+			if (ghostPulseLit && starts[x] < pulseBar + bar && ends[x] > pulseBar) {
+				for (int32_t y = 0; y < kDisplayHeight; ++y) {
+					if ((whichRows & (1 << y)) && image[y][x] == deluge::gui::colours::black) {
+						image[y][x] = RGB{8, 8, 8};
+					}
+				}
+			}
+			if ((whichRows & 1) && image[0][x] == deluge::gui::colours::black && ghostPadEditable(x, 0)
+			    && (x == 0 || !ghostPadEditable(x - 1, 0) || x == kDisplayWidth - 1 || !ghostPadEditable(x + 1, 0))) {
+				image[0][x] = RGB{7, 12, 7};
 			}
 		}
 	}

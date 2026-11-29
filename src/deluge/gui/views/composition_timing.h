@@ -7,13 +7,22 @@
 
 #include <cstdint>
 
+class Output;
+
 namespace deluge::gui::composition {
 
 struct GhostFocusPosition {
 	int32_t loopStart = 0;
-	int32_t referenceColumn = 0;
-	int32_t referenceOffset = 0;
+	Output* entryOutput = nullptr;
+	int32_t entryStart = -1;
+	int32_t entryEnd = 0;
+	int32_t pageStart = 0;
+	int32_t referenceTick = 0;
 };
+
+constexpr int32_t pageContaining(int32_t start, int32_t tick, int32_t width) {
+	return start + ((tick - start) / width) * width;
+}
 
 constexpr int32_t reflectTick(int32_t tick, int32_t loopLength) {
 	return loopLength - 1 - tick;

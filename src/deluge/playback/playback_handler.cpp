@@ -337,6 +337,7 @@ void PlaybackHandler::setupPlaybackUsingInternalClock(int32_t buttonPressLatency
 
 	// here we will figure out if we should start playback from the current screen or arrangement pad pressed
 	bool startFromCurrentScreen = false;
+	bool absoluteGhostPosition = false;
 	bool isArrangementPadPressed = false;
 
 	// if we're restarting playback from beginning, do that
@@ -405,7 +406,11 @@ void PlaybackHandler::setupPlaybackUsingInternalClock(int32_t buttonPressLatency
 	else if (startFromCurrentScreen) {
 		newPos = currentSong->xScroll[navSys];
 		if (rootUI == &instrumentClipView && currentPlaybackMode == &arrangement) {
-			newPos = instrumentClipView.ghostNotesArrangerPlaybackOffset(newPos);
+			int32_t position = instrumentClipView.ghostNotesArrangerPlaybackPosition();
+			if (position >= 0) {
+				newPos = position;
+				absoluteGhostPosition = true;
+			}
 		}
 	}
 
@@ -455,7 +460,7 @@ void PlaybackHandler::setupPlaybackUsingInternalClock(int32_t buttonPressLatency
 	// reads from this.
 	nextTimerTickScheduled = 0;
 
-	setupPlayback(newPlaybackState, newPos, true, true, buttonPressLatency);
+	setupPlayback(newPlaybackState, newPos, true, !absoluteGhostPosition, buttonPressLatency);
 
 	// Set this *after* calling setupPlayback, which will call the audio routine before we do the first tick
 	timeNextTimerTickBig = (uint64_t)AudioEngine::audioSampleTimer << 32;
