@@ -33,12 +33,12 @@ their own Community Features switch.
 
 ## Local checkouts and firmware build
 
-The main worktree at `/home/liam/git/DelugeFirmware` hosts Ghost Notes and the
-shared DBT toolchain. The other worktrees live under its locally ignored
-`.worktrees` directory. Use `git worktree list` to confirm each path. The
-integration checkout is `.worktrees/composition`. The others are
-`.worktrees/clip-note-selection`, `.worktrees/clip-time-reversal`, and
-`.worktrees/arranger-section-placement`.
+The main worktree at `/home/liam/git/DelugeFirmware` hosts
+`integration/composition-workflow` and the shared DBT toolchain. The four
+feature worktrees live under its locally ignored `.worktrees` directory at
+`.worktrees/clip-ghost-notes`, `.worktrees/clip-note-selection`,
+`.worktrees/clip-time-reversal`, and `.worktrees/arranger-section-placement`.
+Use `git worktree list` to confirm each path.
 
 From the feature or integration checkout you want to build:
 
