@@ -223,6 +223,8 @@ void RuntimeFeatureSettings::init() {
 	SetupOnOffSetting(settings[RuntimeFeatureSettingType::NoteTimeReverse],
 	                  STRING_FOR_COMMUNITY_FEATURE_NOTE_TIME_REVERSE, "noteTimeReverse",
 	                  RuntimeFeatureStateToggle::Off);
+	SetupOnOffSetting(settings[RuntimeFeatureSettingType::GhostNotes], STRING_FOR_COMMUNITY_FEATURE_GHOST_NOTES,
+	                  "ghostNotes", RuntimeFeatureStateToggle::Off);
 }
 
 void RuntimeFeatureSettings::factoryReset(bool showPopup) {

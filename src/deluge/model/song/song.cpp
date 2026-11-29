@@ -253,6 +253,10 @@ Clip* Song::getCurrentClip() {
 }
 
 // It's not super clear to me why this isn't done as part of the constructor.
+bool Song::areGhostNotesVisible() const {
+	return runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::GhostNotes) && !ghostNotesHidden;
+}
+
 void Song::setupDefault() {
 	inClipMinderViewOnLoad = true;
 

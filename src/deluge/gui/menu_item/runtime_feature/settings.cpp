@@ -76,6 +76,7 @@ RoundedCornersSettingToggle menuRoundedCorners(RuntimeFeatureSettingType::Rounde
 Setting menuShortcutOverlay(RuntimeFeatureSettingType::ShortcutOverlay);
 SettingToggle menuNoteSelection(RuntimeFeatureSettingType::NoteSelection);
 SettingToggle menuNoteTimeReverse(RuntimeFeatureSettingType::NoteTimeReverse);
+SettingToggle menuGhostNotes(RuntimeFeatureSettingType::GhostNotes);
 
 std::array<MenuItem*, RuntimeFeatureSettingType::MaxElement - kNonTopLevelSettings> subMenuEntries{
     &menuDrumRandomizer,
@@ -104,7 +105,8 @@ std::array<MenuItem*, RuntimeFeatureSettingType::MaxElement - kNonTopLevelSettin
     &menuShowBatteryLevel,
     &menuShortcutOverlay,
     &menuNoteSelection,
-    &menuNoteTimeReverse};
+    &menuNoteTimeReverse,
+    &menuGhostNotes};
 
 Settings::Settings(l10n::String name, l10n::String title) : menu_item::Submenu(name, title, subMenuEntries) {
 }

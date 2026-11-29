@@ -1846,7 +1846,7 @@ void ArrangerView::transitionToClipView(ClipInstance* clipInstance) {
 
 	uint32_t xZoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
 	int32_t visibleLength =
-	    currentSong->showGhostNotes && clip->type == ClipType::INSTRUMENT
+	    currentSong->areGhostNotesVisible() && clip->type == ClipType::INSTRUMENT
 	            && (clip->output->type == OutputType::SYNTH || clip->output->type == OutputType::MIDI_OUT)
 	        ? clipInstance->length
 	        : clip->loopLength;
