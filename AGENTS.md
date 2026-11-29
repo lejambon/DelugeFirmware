@@ -15,6 +15,32 @@ Section Placement was extracted from Ghost Notes. Its early commits are
 still in the Ghost Notes history. The current branch tips can each build with
 their own Community Features switch.
 
+## Songwriting intent and design
+
+The workflow is for sketching two or three synth or MIDI parts together,
+then arranging them and making variations. The player can keep the pitched
+MIDI clips as a visual reference after recording external synths to audio.
+The [workflow walkthrough](docs/COMPOSITION_WORKFLOW.md) describes the
+hardware gestures using Chords, Bass, and Melody.
+
+- Ghost Notes keeps the player in Clip View. In Session, the other parts
+  come from the same section. In Arranger, the other parts come from
+  placements intersecting the song-time page of the placement you opened.
+  Switching focus keeps that page and the pitch register in view.
+- The focused part has one bright editable repeat per page. Other repeats
+  of that part are dim, and other parts use dim white. Pages showing a
+  single editable repeat can each edit the same source loop. Shared source
+  edits affect every placement using it. A Unique placement has its own
+  clip. Use the real note rows and tick spans to validate projected edits.
+- Selection lets the player transpose notes in place and give them to
+  another part. Session offers a destination preview and a move on release.
+  Arranger requires selection to be finished before switching focus.
+  Pitched selection paste preserves pitch and timing, with the song beat
+  used between Arranger placements from the same song.
+- Section Placement carries the Session parts into Arranger as a group.
+  Stock Arranger remains the song overview. Note Time Reverse is a separate
+  optional way to make variations.
+
 ## Making changes
 
 - Make standalone fixes and changes to each switch on its owning feature
@@ -95,3 +121,13 @@ On hardware, check the shortcuts with the corresponding switches Off, then
 follow the walkthrough with the relevant switches On. Check saved switches
 after a reboot and the ghost overlay when opening a different song. Check
 section placement and Undo on the standalone build when changing that feature.
+
+## Latest hardware handoff
+
+The user confirmed the Arranger Bass opening-page fix in `817da1126`. The
+follow-up review build `1502cfa2e` passed all 13 host tests. Hardware feedback
+is still pending on its edit guards, expression rollback, ghost head and
+tail overlap, and move messages. Its binary is
+`.worktrees/artifacts/deluge-composition-1502cfa2e.bin`. Check
+`git status -sb` and the feature branch tracking status before assuming the
+local review fixes are on GitHub.
