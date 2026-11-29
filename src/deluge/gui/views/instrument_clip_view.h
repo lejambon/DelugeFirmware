@@ -401,6 +401,8 @@ private:
 	void cancelSelectionEdit();
 	bool undoRecentNoteMove();
 	Action* recentNoteMove = nullptr;
+	Action* recentNoteMoveSourceEdit = nullptr;
+	int32_t recentNoteMoveSourceSelectionY = 0;
 
 	void clearNoteRange();
 	void validateNoteRangeViewport();

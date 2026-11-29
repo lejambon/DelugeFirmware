@@ -2283,7 +2283,7 @@ bool ArrangerView::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth 
 			for (int32_t row = 0; row < kDisplayHeight; ++row) {
 				if (whichRows & (1U << row)) {
 					uint16_t strength =
-					    ghostReturnCueLevel * (outputsOnScreen[row] == ghostReturnCueOutput ? 2048 : 1024);
+					    ghostReturnCueLevel * (outputsOnScreen[row] == ghostReturnCueOutput ? 1024 : 512);
 					auto& pixel = image[row][column];
 					pixel = RGB::blend({32, 112, 192}, pixel, strength);
 				}

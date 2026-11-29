@@ -40,8 +40,10 @@ Scale → Init Scale → None** before creating the song and clips.
    until Bass appears as the destination. Release **Cross-Screen** to move
    the note. It stays selected in Bass. Click **Vertical** to keep the move
    and finish selecting. Press **Back** immediately after the move to return
-   to Chords with the note still selected at its transposed pitch. **Back**
-   during the preview cancels it.
+   to Chords with the note still selected at its transposed pitch. You can
+   retry the move, click **Vertical** to keep the transpose, or press
+   **Back** again to restore the original pitch and exit selection.
+   **Back** during the preview cancels it.
 
 If you see **Starts past destination loop**, choose a note in the first
 bar of Chords so its full length fits in the one-bar Bass clip.
@@ -92,9 +94,12 @@ switch parts. Grid edits apply to the focused clip.
    hold the head of that Bass placement, and turn **Horizontal** to move it
    one bar later. Open Chords at bar 6, then switch focus to Bass. Edit the
    bright Bass notes in bar 6. The dim repeats in bars 7–8 follow your edits.
-4. Press **Song** to return to the same Arranger overview. A brief blue
-   pulse marks the visible time range you were editing, with a stronger
-   tint on the focused track. Play through the changes and save the song.
+4. Press and turn **Horizontal** to zoom as needed. The brief zoom popup
+   shows the new grid resolution. On OLED, the position and zoom readout
+   stays up to date after the popup clears. Press **Song** to return to the
+   same Arranger overview. A soft blue pulse marks the visible time range
+   with a stronger tint on the focused track. Play through the changes
+   and save the song.
 
 If the display says **Edit in source clip**, hold **Cross-Screen**
 and click **Select** to turn ghosts off and edit the source directly.

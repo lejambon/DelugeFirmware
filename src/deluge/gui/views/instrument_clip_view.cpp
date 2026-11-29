@@ -7277,8 +7277,14 @@ bool InstrumentClipView::moveSelectedNotes(InstrumentClip* destination) {
 		auto* row = source->getNoteRowForYNote(move.pitch);
 		row->notes.deleteAtIndex(row->notes.searchExact(move.note.pos));
 	}
-	if (action->nextAction) {
-		action->nextAction->openForAdditions = false;
+	Action* pendingSourceEdit = nullptr;
+	int32_t sourceSelectionY = selectionStartY;
+	if (auto* previous = action->nextAction) {
+		if (previous->type == ActionType::SELECTION_EDIT && previous->openForAdditions
+		    && previous->currentClip == source) {
+			pendingSourceEdit = previous;
+		}
+		previous->openForAdditions = false;
 	}
 	action->openForAdditions = false;
 	actionLogger.deleteLog(AFTER);
@@ -7287,6 +7293,8 @@ bool InstrumentClipView::moveSelectedNotes(InstrumentClip* destination) {
 	auto selection = std::move(selectedRangeNotes);
 	focusSessionGhostPart(destination);
 	recentNoteMove = action;
+	recentNoteMoveSourceEdit = pendingSourceEdit;
+	recentNoteMoveSourceSelectionY = sourceSelectionY;
 	selectedRangeNotes = std::move(selection);
 	selectionActive = true;
 	selectionStartY = destination->yScroll;
@@ -7820,27 +7828,36 @@ void InstrumentClipView::finishSelectionEdit(Action* action) {
 }
 
 bool InstrumentClipView::undoRecentNoteMove() {
-	if (!recentNoteMove || recentNoteMove != actionLogger.firstAction[BEFORE] || !selectionActive
-	    || selectedRangeNotes.empty() || rangeAnchor >= 0 || !isNoUIModeActive()) {
+	if (!recentNoteMove || recentNoteMove != actionLogger.firstAction[BEFORE] || actionLogger.firstAction[AFTER]
+	    || !selectionActive || selectedRangeNotes.empty() || rangeAnchor >= 0 || !isNoUIModeActive()) {
 		return false;
 	}
 
 	auto* move = recentNoteMove;
 	auto* source = move->currentClip;
+	auto* pendingSourceEdit = recentNoteMoveSourceEdit;
+	int32_t sourceSelectionY = recentNoteMoveSourceSelectionY;
 	auto selection = std::move(selectedRangeNotes);
 	recentNoteMove = nullptr;
 	if (!actionLogger.revert(BEFORE) || actionLogger.firstAction[AFTER] != move || getCurrentClip() != source) {
 		return true;
 	}
+	// Undo restored the clips and placed the cancelled Move on the empty redo stack.
+	actionLogger.deleteLog(AFTER);
 
 	selectedRangeNotes = std::move(selection);
 	selectionActive = true;
 	selectionStartY = getCurrentInstrumentClip()->yScroll;
+	if (pendingSourceEdit && actionLogger.firstAction[BEFORE] == pendingSourceEdit
+	    && pendingSourceEdit->currentClip == source && pendingSourceEdit->type == ActionType::SELECTION_EDIT) {
+		pendingSourceEdit->openForAdditions = true;
+		selectionStartY = sourceSelectionY;
+	}
 	setRangeViewport();
 	showSelectionCount();
 	uiTimerManager.setTimer(TimerName::SELECTED_NOTE_PULSE, 50);
 	uiNeedsRendering(this);
-	display->displayPopup(display->haveOLED() ? "Move undone" : "UNDO");
+	display->displayPopup(display->haveOLED() ? "Move cancelled" : "CANC");
 	return true;
 }
 
@@ -7865,6 +7882,7 @@ void InstrumentClipView::confirmSelectionEdit() {
 
 void InstrumentClipView::clearNoteRange() {
 	recentNoteMove = nullptr;
+	recentNoteMoveSourceEdit = nullptr;
 	if (ghostMovePreview) {
 		display->cancelPopup();
 	}

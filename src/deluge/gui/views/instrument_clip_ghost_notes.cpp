@@ -426,12 +426,10 @@ bool InstrumentClipView::navigateGhostPage(int32_t offset) {
 		updateGhostPageFocus(*instance, editableLoop(*instance, page.pageStart, ghostPageEnd()), false);
 	}
 	if (zooming) {
-		if (display->have7SEG()) {
-			displayZoomLevel();
+		if (display->haveOLED()) {
+			renderUIsForOled();
 		}
-		else {
-			display->cancelPopup();
-		}
+		displayZoomLevel();
 	}
 	else {
 		showGhostPagePosition();
