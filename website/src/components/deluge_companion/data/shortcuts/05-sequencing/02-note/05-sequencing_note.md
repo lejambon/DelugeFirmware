@@ -529,7 +529,7 @@ including offscreen pitches. In the same column, select starts between the pitch
 on the current time page. Either pad can be empty. Release either one to add
 the span. Shift keeps the same scope.
 
-# Transpose selected notes by one row
+# Transpose selected notes by one octave
 
 #COMMUNITY #CLIP #SYNTH #MIDI #CV
 
@@ -541,7 +541,7 @@ While selecting, turn the encoder without pressing it to scroll pitches, even
 with Shift held or latched. Releasing the encoder after transposing keeps the
 selection open.
 
-# Transpose selected notes by one octave
+# Transpose selected notes by one row
 
 #COMMUNITY #CLIP #SYNTH #MIDI #CV
 
@@ -558,9 +558,11 @@ press(LEARN)
 ```
 
 Tap Learn while selecting to copy all selected notes. An untouched selection
-exits after copying. With pending edits, the selection stays open. Hold Shift
-and Learn and click the horizontal encoder to paste at the original timing.
-Pasting replaces the destination span, including gaps in the copied phrase.
+exits after copying. With pending edits, the selection stays open. For a
+pitched selection, hold Shift and Cross-Screen and click the horizontal
+encoder to paste at the original pitch and clip position. If any note
+overlaps, the destination stays intact. Use Shift and Learn with the
+horizontal encoder to replace overlapping notes.
 
 # Confirm selection edits
 

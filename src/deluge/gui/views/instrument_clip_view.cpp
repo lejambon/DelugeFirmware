@@ -6633,7 +6633,7 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
 		if (!Buttons::isButtonPressed(hid::button::Y_ENC)) {
 			return scrollVertical(offset, inCardRoutine, false, modelStack);
 		}
-		bool octave = Buttons::isShiftButtonPressed();
+		bool octave = !Buttons::isShiftButtonPressed();
 		if (!selectedRangeNotes.empty()) {
 			int32_t step = offset > 0 ? 1 : -1;
 			for (; offset; offset -= step) {
@@ -7102,11 +7102,16 @@ bool InstrumentClipView::transposeNotesInRange(int32_t offset, bool inOctave, in
 	// First pass: collect notes and their expression data.
 	Action* action = actionLogger.getNewAction(selectedRange ? ActionType::SELECTION_EDIT : ActionType::NOTE_EDIT,
 	                                           selectedRange ? ActionAddition::NOT_ALLOWED : ActionAddition::ALLOWED);
-	auto abortRangeEdit = [&] {
+	auto abortRangeEdit = [&](const char* reason = nullptr) {
 		action->revert(BEFORE, setupModelStackWithSong(modelStackMemory, currentSong));
 		actionLogger.discardAction(action);
 		clip->expectEvent();
-		display->displayError(Error::INSUFFICIENT_RAM);
+		if (reason) {
+			display->displayPopup(display->haveOLED() ? reason : "FIT");
+		}
+		else {
+			display->displayError(Error::INSUFFICIENT_RAM);
+		}
 	};
 	if (selectedRange) {
 		if (!action) {
@@ -7243,63 +7248,68 @@ bool InstrumentClipView::transposeNotesInRange(int32_t offset, bool inOctave, in
 		}
 	}
 
-	// Third pass: add notes to destination rows
-	for (auto& ntm : notesToMove) {
-		// Get or create destination row
-		ModelStackWithNoteRow* destModelStack = clip->getOrCreateNoteRowForYNote(ntm.destYNote, modelStack, action);
-		if (destModelStack) {
-			NoteRow* destRow = destModelStack->getNoteRowAllowNull();
-			if (destRow) {
-				// Use attemptNoteAdd like scrollVertical_placeNotesPressed does
-				bool success = destRow->attemptNoteAdd(ntm.pos, ntm.length, ntm.velocity, ntm.probability, ntm.iterance,
-				                                       ntm.fill, destModelStack, action);
-
-				if (!success && selectedRange) {
+	// Insert all selected notes first so their final neighbours determine the expression spans.
+	if (selectedRange) {
+		for (const auto& note : notesToMove) {
+			auto* stack = clip->getNoteRowForYNote(note.destYNote, modelStack);
+			auto* row = stack->getNoteRowAllowNull();
+			if (!row->attemptNoteAdd(note.pos, note.length, note.velocity, note.probability, note.iterance, note.fill,
+			                         stack, action)) {
+				abortRangeEdit();
+				return false;
+			}
+			row->notes.getElement(row->notes.searchExact(note.pos))->setLift(note.lift);
+		}
+		for (auto& note : notesToMove) {
+			auto* stack = clip->getNoteRowForYNote(note.destYNote, modelStack);
+			auto* row = stack->getNoteRowAllowNull();
+			auto* summary = row->paramManager.getExpressionParamSetSummary();
+			auto* expression = static_cast<ExpressionParamSet*>(summary->paramCollection);
+			if (!expression) {
+				continue;
+			}
+			int32_t span = row->getDistanceToNextNote(note.pos, stack);
+			int32_t loopLength = stack->getLoopLength();
+			auto* params = stack->addOtherTwoThingsAutomaticallyGivenNoteRow()->addParamCollection(expression, summary);
+			for (int32_t dimension = 0; dimension < kNumExpressionDimensions; ++dimension) {
+				auto& data = note.stolenMPE[dimension];
+				if (data.num && data.nodes[data.num - 1].pos >= span) {
+					abortRangeEdit("Expression doesn't fit");
+					return false;
+				}
+				auto& param = expression->params[dimension];
+				if (!param.insertStolenNodes(params->addAutoParam(dimension, &param), note.pos, span, loopLength,
+				                             action, &data)) {
 					abortRangeEdit();
 					return false;
 				}
-				if (success) {
-					if (selectedRange) {
-						int32_t noteIndex = destRow->notes.search(ntm.pos, GREATER_OR_EQUAL);
-						destRow->notes.getElement(noteIndex)->setLift(ntm.lift);
-					}
-
-					// Check if there are any MPE nodes to restore
-					int32_t anyActualNodes = 0;
-					for (int32_t m = 0; m < kNumExpressionDimensions; m++) {
-						anyActualNodes += ntm.stolenMPE[m].num;
-					}
-
-					if (anyActualNodes) {
-						// Ensure expression param set exists
-						destRow->paramManager.ensureExpressionParamSetExists(false);
-					}
-
-					ParamCollectionSummary* mpeParamsSummary = destRow->paramManager.getExpressionParamSetSummary();
-					ExpressionParamSet* mpeParams = (ExpressionParamSet*)mpeParamsSummary->paramCollection;
-
-					if (mpeParams) {
-						ModelStackWithParamCollection* modelStackWithParamCollection =
-						    destModelStack->addOtherTwoThingsAutomaticallyGivenNoteRow()->addParamCollection(
-						        mpeParams, mpeParamsSummary);
-
-						int32_t distanceToNextNote = destRow->getDistanceToNextNote(ntm.pos, destModelStack);
-						int32_t loopLength = destModelStack->getLoopLength();
-
-						for (int32_t m = 0; m < kNumExpressionDimensions; m++) {
-							AutoParam* param = &mpeParams->params[m];
-							ModelStackWithAutoParam* modelStackWithAutoParam =
-							    modelStackWithParamCollection->addAutoParam(m, param);
-
-							if (!param->insertStolenNodes(modelStackWithAutoParam, ntm.pos, distanceToNextNote,
-							                              loopLength, action, &ntm.stolenMPE[m])
-							    && selectedRange) {
-								abortRangeEdit();
-								return false;
-							}
-						}
-					}
-				}
+			}
+		}
+	}
+	else {
+		for (auto& note : notesToMove) {
+			auto* stack = clip->getOrCreateNoteRowForYNote(note.destYNote, modelStack, action);
+			auto* row = stack ? stack->getNoteRowAllowNull() : nullptr;
+			if (!row
+			    || !row->attemptNoteAdd(note.pos, note.length, note.velocity, note.probability, note.iterance,
+			                            note.fill, stack, action)) {
+				continue;
+			}
+			if (std::ranges::any_of(note.stolenMPE, [](const auto& data) { return data.num > 0; })) {
+				row->paramManager.ensureExpressionParamSetExists(false);
+			}
+			auto* summary = row->paramManager.getExpressionParamSetSummary();
+			auto* expression = static_cast<ExpressionParamSet*>(summary->paramCollection);
+			if (!expression) {
+				continue;
+			}
+			int32_t span = row->getDistanceToNextNote(note.pos, stack);
+			int32_t loopLength = stack->getLoopLength();
+			auto* params = stack->addOtherTwoThingsAutomaticallyGivenNoteRow()->addParamCollection(expression, summary);
+			for (int32_t dimension = 0; dimension < kNumExpressionDimensions; ++dimension) {
+				auto& param = expression->params[dimension];
+				param.insertStolenNodes(params->addAutoParam(dimension, &param), note.pos, span, loopLength, action,
+				                        &note.stolenMPE[dimension]);
 			}
 		}
 	}
