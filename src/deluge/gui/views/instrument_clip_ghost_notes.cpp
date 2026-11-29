@@ -220,6 +220,19 @@ bool InstrumentClipView::ghostPadEditable(int32_t x, int32_t y) {
 	return !row->loopLengthIfIndependent || row->loopLengthIfIndependent == clip->loopLength;
 }
 
+bool InstrumentClipView::ghostWholePageEditable() {
+	if (!inGhostPage()) {
+		return true;
+	}
+	for (int32_t y = 0; y < kDisplayHeight; ++y) {
+		if (!ghostPadEditable(0, y) || !ghostPadEditable(kDisplayWidth - 1, y)) {
+			display->displayPopup(display->haveOLED() ? "Use source Clip View" : "CLIP");
+			return false;
+		}
+	}
+	return true;
+}
+
 void InstrumentClipView::setGhostNotesArrangerEntry(int32_t start, int32_t length, int32_t position) {
 	ghostFocusClip = nullptr;
 	ghostFocusPosition = {};

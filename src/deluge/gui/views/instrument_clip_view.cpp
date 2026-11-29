@@ -1142,6 +1142,9 @@ void InstrumentClipView::copyAutomation(int32_t whichModEncoder, int32_t navSysI
 }
 
 void InstrumentClipView::copyNotes(Serializer* writer, bool selectedDrumOnly) {
+	if (!ghostWholePageEditable()) {
+		return;
+	}
 
 	bool copyToFile = false;
 	if (writer) {
@@ -1413,6 +1416,10 @@ void InstrumentClipView::pasteNotes(bool overwriteExisting, bool pasteFromFile, 
                                     bool selectedDrumOnly) {
 
 	if (!firstCopiedNoteRow) {
+		return;
+	}
+
+	if (!ghostWholePageEditable()) {
 		return;
 	}
 
@@ -6519,6 +6526,9 @@ ActionResult InstrumentClipView::commandTransposeKey(int32_t offset, bool inCard
 }
 
 void InstrumentClipView::commandTransposeScreen(int32_t offset, bool inOctave) {
+	if (!ghostWholePageEditable()) {
+		return;
+	}
 	char modelStackMemory[MODEL_STACK_MAX_SIZE];
 	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
 	InstrumentClip* clip = getCurrentInstrumentClip();
