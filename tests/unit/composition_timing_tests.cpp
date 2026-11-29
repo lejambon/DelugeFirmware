@@ -26,3 +26,16 @@ static_assert(pageContaining(384, 384, 384) == 384);
 static_assert(pageContaining(384, 480, 384) == 384);
 static_assert(pageContaining(384, 864, 384) == 768);
 static_assert(pageContaining(384, 1151, 384) == 768);
+
+using deluge::gui::composition::arrangerPasteStart;
+using deluge::gui::composition::editableRepeatStart;
+
+// Chords open in bar 5. A copied bar-6 note belongs at the start of Bass.
+static_assert(arrangerPasteStart(384 + 96, 480) == 0);
+static_assert(arrangerPasteStart(384 + 112, 480) == 16);
+static_assert(arrangerPasteStart(384 + 95, 480) == -1);
+
+// Keep the current preference for a complete repeat after a partial one.
+static_assert(editableRepeatStart(480, 768, 96, 384, 768) == 480);
+static_assert(editableRepeatStart(480, 768, 96, 500, 768) == 576);
+static_assert(editableRepeatStart(480, 768, 96, 500, 630) == 480);

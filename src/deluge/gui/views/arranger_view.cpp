@@ -560,6 +560,8 @@ void ArrangerView::setLedStates() {
 }
 
 void ArrangerView::focusRegained() {
+	ghostReturnCueLevel = 0;
+	ghostReturnCueOutput = nullptr;
 	view.focusRegained();
 
 	repopulateOutputsOnScreen(false);
@@ -982,9 +984,21 @@ void ArrangerView::auditionEnded() {
 
 ActionResult ArrangerView::padAction(int32_t x, int32_t y, int32_t velocity) {
 	if (sectionToPlace >= 0) {
-		if (velocity && x < kDisplayWidth) {
-			sectionPlacementStart = std::clamp<int32_t>(getPosFromSquare(x), 0, kMaxSequenceLength - 1);
-			showSectionPlacement();
+		if (x < kDisplayWidth) {
+			int32_t pad = y * kDisplayWidth + x;
+			if (!velocity && pad == sectionStartPad) {
+				sectionStartPad = -1;
+			}
+			else if (velocity && sectionStartPad < 0) {
+				sectionStartPad = pad;
+				sectionPlacementStart = std::clamp<int32_t>(getPosFromSquare(x), 0, kMaxSequenceLength - 1);
+				showSectionPlacement();
+			}
+			else if (velocity && sectionStartPad / kDisplayWidth == y && getPosFromSquare(x) > sectionPlacementStart) {
+				sectionPlacementLength = std::clamp<int32_t>(getPosFromSquare(x + 1) - sectionPlacementStart, 1,
+				                                             kMaxSequenceLength - sectionPlacementStart);
+				showSectionPlacement(true);
+			}
 		}
 		return ActionResult::DEALT_WITH;
 	}
@@ -1831,7 +1845,10 @@ void ArrangerView::transitionToClipView(ClipInstance* clipInstance) {
 
 	uint32_t xZoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
 	int32_t visibleLength =
-	    currentSong->showGhostNotes && clip->type == ClipType::INSTRUMENT ? clipInstance->length : clip->loopLength;
+	    currentSong->showGhostNotes && clip->type == ClipType::INSTRUMENT
+	            && (clip->output->type == OutputType::SYNTH || clip->output->type == OutputType::MIDI_OUT)
+	        ? clipInstance->length
+	        : clip->loopLength;
 	while ((xZoom >> 1) * kDisplayWidth >= visibleLength) {
 		xZoom >>= 1;
 	}
@@ -2255,6 +2272,15 @@ bool ArrangerView::renderMainPads(uint32_t whichRows, RGB image[][kDisplayWidth 
 
 	if (sectionToPlace >= 0 && sectionPlacementStart >= 0) {
 		renderSectionPlacement(whichRows, image, occupancyMask);
+	}
+	if (ghostReturnCueLevel) {
+		auto* output = std::ranges::find(outputsOnScreen, ghostReturnCueOutput);
+		int32_t row = output - std::begin(outputsOnScreen);
+		int32_t column = getSquareFromPos(ghostReturnCueTick);
+		if (row >= 0 && row < kDisplayHeight && (whichRows & (1U << row)) && column >= 0 && column < kDisplayWidth) {
+			auto& pixel = image[row][column];
+			pixel = RGB::blend({64, 64, 64}, pixel, ghostReturnCueLevel * 4096);
+		}
 	}
 
 	// Add negative region indicator when dragging clip instances left to the start
@@ -3180,8 +3206,26 @@ static const uint32_t autoScrollUIModes[] = {UI_MODE_HOLDING_HORIZONTAL_ENCODER_
                                              UI_MODE_HOLDING_ARRANGEMENT_ROW_AUDITION, UI_MODE_HORIZONTAL_ZOOM,
                                              UI_MODE_STEM_EXPORT, 0};
 
+void ArrangerView::startGhostReturnCue(int32_t tick, Output* output) {
+	int32_t row = currentSong->getOutputIndex(output) - currentSong->arrangementYScroll;
+	int32_t column = getSquareFromPos(tick);
+	ghostReturnCueTick = tick;
+	ghostReturnCueOutput = output;
+	ghostReturnCueTime = AudioEngine::audioSampleTimer;
+	ghostReturnCueLevel = row >= 0 && row < kDisplayHeight && column >= 0 && column < kDisplayWidth ? 8 : 0;
+	uiNeedsRendering(this);
+}
+
 void ArrangerView::graphicsRoutine() {
 	UI* ui = getCurrentUI();
+	if (ghostReturnCueLevel) {
+		uint32_t elapsed = AudioEngine::audioSampleTimer - ghostReturnCueTime;
+		uint8_t level = elapsed < kSampleRate ? 8 - 8 * elapsed / kSampleRate : 0;
+		if (level != ghostReturnCueLevel) {
+			ghostReturnCueLevel = level;
+			uiNeedsRendering(this);
+		}
+	}
 
 	sessionView.potentiallyUpdateCompressorLEDs();
 

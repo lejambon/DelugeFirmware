@@ -396,6 +396,7 @@ void setupBlankSong() {
 	setRootUILowLevel(&instrumentClipView); // Prevents crash. (Wait, I'd like to know more about what crash...)
 	preLoadedSong->ensureAtLeastOneSessionClip();
 
+	instrumentClipView.clearArrangerClipboardPosition();
 	currentSong = preLoadedSong;
 	preLoadedSong = nullptr;
 

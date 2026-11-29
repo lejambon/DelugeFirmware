@@ -5,7 +5,8 @@ Use the combined firmware from `integration/composition-workflow`.
 To install it, back up your SD card and copy the supplied
 `deluge-composition-<commit>.bin` to its root. With the Deluge off, insert the
 card, hold **Shift**, and power on. Wait for the firmware update to finish
-before switching off. Start with a new song.
+before switching off. Start with a new song. For chromatic sketching, set **Settings → Defaults →
+Scale → Init Scale → None** before creating the song and clips.
 
 ## 1. Sketch three parts
 
@@ -31,21 +32,19 @@ before switching off. Start with a new song.
 1. Open Chords from Session. Hold **Cross-Screen**, click **Select**, then
    release both. Expect **Ghost notes on** or **GHST**. The focused clip's
    notes are bright. Other parts use dim white, with darker note tails.
-2. To give Bass a note from Chords, go to the first bar. Hold
-   **Vertical** and tap the start of the chord note you want. Hold
-   **Shift** while pressing and turning **Vertical** down one detent
-   to move the selected note down an octave.
-3. Tap **Learn** to copy the note in place. If the selection is still
-   active, click **Vertical** to confirm the transpose. Hold
-   **Cross-Screen** and turn **Select** to focus Bass.
-4. Hold **Shift + Cross-Screen** and click **Horizontal** to paste
-   gently at the copied pitch and beat. To replace a Bass note that
-   overlaps on the same pitch, use **Shift + Learn** and click
-   **Horizontal**. If you want to move the note completely, switch
-   back to Chords and delete its bright source note.
+2. To give Bass a note from Chords, go to the first bar. Hold **Vertical**
+   and tap the start of the chord note you want. Press and turn **Vertical**
+   one detent counterclockwise to move it down an octave. Add **Shift**
+   when you want to move one pitch row instead.
+3. While the note is selected, hold **Cross-Screen** and turn **Select**
+   until Bass appears as the destination. Release **Cross-Screen** to move
+   the note. It stays selected in Bass. Click **Vertical** to finish
+   selecting and continue editing. **Back** cancels a move while it is
+   being previewed. If the move reports an overlap, choose another note
+   or clear space in the destination first.
 
-You can keep composing by holding **Cross-Screen** and turning **Select**
-to switch parts. Grid edits apply to the focused clip.
+With selection finished, hold **Cross-Screen** and turn **Select** to
+switch parts. Grid edits apply to the focused clip.
 
 ## 3. Place the section twice
 
@@ -54,14 +53,12 @@ to switch parts. Grid edits apply to the focused clip.
    press **Song**. In Grid, enter **blue edit mode**, hold the **left
    sidebar section pad** beside their row, and press **Song**. Release
    both. The Deluge opens Arranger and prompts for a start.
-2. Pan with **Horizontal** until bar 1 is visible. Tap its column on the
-   main grid. Expect a teal preview on all three destination rows. The
-   four-bar clips set the initial duration. The OLED keeps the start,
-   length, and controls visible during preview. Turning **Select**
-   changes the duration by one Arranger column per detent. Click
-   **Select** to place. Expect **Section placed** or **PLAC**.
-   Three regular Arranger instances appear, covering bars 1–4.
-   The bass repeats once per bar.
+2. Pan with **Horizontal** until bar 1 is visible. Tap its column to
+   preview the three parts in teal. Click **Select** to place them across
+   bars 1–4. Bass repeats once per bar. If you want a different length,
+   hold the start pad and tap the last column on the same row, or turn
+   **Select** to adjust by one column.
+
 3. Press **Song** to return to Session and bring in the same section
    again. Tap bar 5 and click **Select** to place all three clips
    across bars 5–8. **Back** cancels while previewing.
@@ -85,20 +82,13 @@ to switch parts. Grid edits apply to the focused clip.
    the part you want. **Unique** or **UNIQ** identifies the white
    variation. Edits to a **Shared** clip affect every placement that
    uses it.
-3. Return with **Song**. Hold the head of the second Bass instance and
-   turn **Horizontal** to move it one bar later. Open Chords from a tail
-   pad in bar 6. At four bars per screen, the grid shows bars 5–8.
-   The entry bar fades over about one second once the grid appears.
-   The OLED reads **Song 5.1  1/4**, meaning bar 5 beat 1 at one quarter
-   note per column. Bass ghosts are dim white in bars 6–8.
-   Hold **Cross-Screen** and turn **Select** to focus Bass. The page stays
-   in place. Empty pads in bar 6 briefly light up, and the OLED shows
-   **Shared  Edit bar 6**.
-4. Edit the bright Bass notes in bar 6. The dim repeats in bars 7–8
-   follow your edits. Turn **Horizontal** to page through the Chords placement
-   you opened, or press and turn it to zoom. **Song** returns to
-   the same region of Arranger. Play through the changes and save
-   the song.
+3. To bring Bass in later for the second occurrence, return with **Song**,
+   hold the head of that Bass placement, and turn **Horizontal** to move it
+   one bar later. Open Chords at bar 6, then switch focus to Bass. Edit the
+   bright Bass notes in bar 6. The dim repeats in bars 7–8 follow your edits.
+4. Press **Song** to return to the same Arranger overview. A brief pulse
+   marks the position you came from when it is on screen. Play through the
+   changes and save the song.
 
 If the display says **Edit in source clip**, hold **Cross-Screen**
 and click **Select** to turn ghosts off and edit the source directly.

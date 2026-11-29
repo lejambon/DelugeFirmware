@@ -201,6 +201,7 @@ public:
 	void drawDrumName(Drum* drum, bool justPopUp = false);
 	void notifyPlaybackBegun() override;
 	void openedInBackground();
+	void clearArrangerClipboardPosition() { copiedSelectionSongStart = -1; }
 	void setGhostNotesArrangerEntry(int32_t start, int32_t length, int32_t position);
 	bool returnFromGhostPage();
 	using TimelineView::getPosFromSquare;
@@ -387,6 +388,11 @@ private:
 	bool selectionLearnTapPending{};
 	uint32_t selectionLearnPressTime{};
 	void copySelectedNotes();
+	bool moveSelectedNotes(InstrumentClip* destination);
+	void focusSessionGhostPart(InstrumentClip* destination);
+	InstrumentClip* ghostMoveDestination = nullptr;
+	int32_t ghostMoveOffset = 0;
+	bool ghostMovePreview = false;
 	void pasteSelectedNotes(bool overwriteExisting, bool selectedDrumOnly);
 	size_t countOffscreenSelection();
 	void toggleRangeNote(int32_t x, int32_t y);
@@ -425,7 +431,8 @@ private:
 	int32_t ghostPageOffset(int32_t column) const;
 	int32_t ghostPageEnd() const;
 	enum class GhostEditResult { EDITABLE, OUTSIDE, SOURCE_ONLY };
-	GhostEditResult ghostSourceEdit(int32_t pitch, int32_t start, int32_t end);
+	GhostEditResult ghostSourceEdit(int32_t pitch, int32_t start, int64_t end);
+	bool canSelectGhostNote(int32_t pitch, const Note& note);
 	GhostEditResult ghostPadEdit(int32_t x, int32_t y);
 	bool ghostPadEditable(int32_t x, int32_t y);
 	void showGhostSourceOnly();
@@ -492,6 +499,7 @@ private:
 	int32_t copiedScreenWidth{};
 	bool copiedSelectionTiming{};
 	int32_t copiedSelectionStart{};
+	int32_t copiedSelectionSongStart = -1;
 	ScaleType copiedScaleType{};
 	int16_t copiedYNoteOfBottomRow{};
 

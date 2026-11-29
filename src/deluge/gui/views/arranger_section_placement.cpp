@@ -120,7 +120,6 @@ void ArrangerView::renderSectionPlacementOLED(deluge::hid::display::oled_canvas:
 	if (sectionPlacementStart < 0) {
 		line("Place section", 0);
 		line("Tap a column", 1);
-		line("Back to cancel", 2);
 		return;
 	}
 	uint32_t bar = currentSong->getBarLength();
@@ -129,20 +128,20 @@ void ArrangerView::renderSectionPlacementOLED(deluge::hid::display::oled_canvas:
 	uint32_t start = std::max<int32_t>(sectionPlacementStart, 0);
 	uint32_t length = sectionPlacementLength;
 	char label[48];
+	snprintf(label, sizeof(label), "Section %d", sectionToPlace + 1);
+	line(label, 0);
 	snprintf(label, sizeof(label), "At %lu.%lu.%lu  Len %lu.%lu.%lu", static_cast<unsigned long>(start / bar + 1),
 	         static_cast<unsigned long>((start % bar) / beat + 1),
 	         static_cast<unsigned long>((start % beat) / sixteenth + 1), static_cast<unsigned long>(length / bar),
 	         static_cast<unsigned long>((length % bar) / beat),
 	         static_cast<unsigned long>((length % beat) / sixteenth));
-	line(label, 0);
-	line("Turn Select for length", 1);
-	line("Press Select to place", 2);
-	line("Back to cancel", 3);
+	line(label, 1);
 }
 
 void ArrangerView::endSectionPlacement() {
 	sectionToPlace = -1;
 	sectionPlacementStart = -1;
+	sectionStartPad = -1;
 	display->cancelPopup();
 	renderDisplay();
 	renderUIsForOled();

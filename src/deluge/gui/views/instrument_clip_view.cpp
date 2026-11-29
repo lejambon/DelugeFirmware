@@ -257,6 +257,21 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 	using namespace deluge::hid::button;
 
 	if (getCurrentUI() == this) {
+		if (ghostMovePreview && ((b == CROSS_SCREEN_EDIT && !on) || (b == BACK && on))) {
+			if (inCardRoutine || sdRoutineLock) {
+				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+			}
+			auto* destination = ghostMoveDestination;
+			ghostMovePreview = false;
+			ghostMoveOffset = 0;
+			ghostMoveDestination = nullptr;
+			display->cancelPopup();
+			if (b == CROSS_SCREEN_EDIT && destination && playbackHandler.recording == RecordingMode::OFF) {
+				moveSelectedNotes(destination);
+			}
+			renderUIsForOled();
+			return ActionResult::DEALT_WITH;
+		}
 		validateNoteRangeViewport();
 		if (b == LEARN && on) {
 			selectionLearnTapPending = selectionActive && isNoUIModeActive() && !Buttons::isButtonPressed(X_ENC)
@@ -1442,6 +1457,7 @@ void InstrumentClipView::deleteCopiedNoteRows() {
 	freeCopiedNoteRows(firstCopiedNoteRow);
 	firstCopiedNoteRow = nullptr;
 	copiedSelectionTiming = false;
+	clearArrangerClipboardPosition();
 }
 
 void InstrumentClipView::copySelectedNotes() {
@@ -1504,6 +1520,9 @@ void InstrumentClipView::copySelectedNotes() {
 	cleanup.disable();
 	copiedSelectionTiming = true;
 	copiedSelectionStart = firstPos;
+	if (inGhostPage()) {
+		copiedSelectionSongStart = ghostFocusPosition.loopStart + firstPos;
+	}
 	copiedScreenWidth = span;
 	copiedYNoteOfBottomRow = bottom;
 	copiedScaleType = clip->getScaleType();
@@ -2113,8 +2132,23 @@ const uint32_t auditionPadActionUIModes[] = {UI_MODE_AUDITIONING,
                                              0};
 
 ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocity) {
+	if (velocity && ghostMovePreview) {
+		return ActionResult::DEALT_WITH;
+	}
 	if (velocity && x < kDisplayWidth && inGhostPage()) {
 		auto result = ghostPadEdit(x, y);
+		// A parameter shortcut opens a control and does not edit the note under the pad.
+		if (result != GhostEditResult::EDITABLE && !selectionActive && !selectionEncoderHeld
+		    && (Buttons::isShiftButtonPressed() || isUIModeActive(UI_MODE_AUDITIONING))
+		    && (!isUIModeActive(UI_MODE_AUDITIONING) || !editedAnyPerNoteRowStuffSinceAuditioningBegan)) {
+			if (isUIModeActive(UI_MODE_AUDITIONING) && automationView.isNoteVelocityEditorShortcut(x, y)) {
+				return commandEnterNoteVelocityEditor(x, y);
+			}
+			ActionResult shortcut = soundEditor.potentialShortcutPadAction(x, y, velocity);
+			if (shortcut != ActionResult::NOT_DEALT_WITH) {
+				return shortcut;
+			}
+		}
 		if (result == GhostEditResult::SOURCE_ONLY) {
 			showGhostSourceOnly();
 			return ActionResult::DEALT_WITH;
@@ -6730,6 +6764,9 @@ static const uint32_t verticalScrollUIModes[] = {
 };
 
 ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCardRoutine) {
+	if (ghostMovePreview) {
+		return ActionResult::DEALT_WITH;
+	}
 	selectionLearnTapPending = false;
 	selectionEncoderUsed = true;
 
@@ -6757,7 +6794,7 @@ ActionResult InstrumentClipView::verticalEncoderAction(int32_t offset, bool inCa
 		if (!Buttons::isButtonPressed(hid::button::Y_ENC)) {
 			return scrollVertical(offset, inCardRoutine, false, modelStack);
 		}
-		bool octave = Buttons::isShiftButtonPressed();
+		bool octave = !Buttons::isShiftButtonPressed();
 		if (!selectedRangeNotes.empty()) {
 			int32_t step = offset > 0 ? 1 : -1;
 			for (; offset; offset -= step) {
@@ -6826,6 +6863,7 @@ ActionResult InstrumentClipView::commandTransposeKey(int32_t offset, bool inCard
 	ModelStackWithTimelineCounter* modelStack = currentSong->setupModelStackWithCurrentClip(modelStackMemory);
 
 	InstrumentClip* clip = getCurrentInstrumentClip();
+	// Positive Vertical detents raise pitch for both scopes.
 	auto nudgeType = Buttons::isShiftButtonPressed() ? VerticalNudgeType::ROW : VerticalNudgeType::OCTAVE;
 	if (!clip->nudgeNotesVertically(offset, nudgeType, modelStack)) {
 		// Out of range, so nothing changed - leave the undo history alone.
@@ -6864,6 +6902,9 @@ void InstrumentClipView::pasteSelectedNotes(bool overwriteExisting, bool selecte
 	auto* clip = getCurrentInstrumentClip();
 	bool kit = clip->output->type == OutputType::KIT;
 	int32_t start = kit ? getPosFromSquare(0) : copiedSelectionStart;
+	if (!kit && inGhostPage() && copiedSelectionSongStart >= 0) {
+		start = deluge::gui::composition::arrangerPasteStart(copiedSelectionSongStart, ghostFocusPosition.loopStart);
+	}
 	auto doesNotFit = [&] { display->displayPopup(display->haveOLED() ? "Notes don't fit" : "FIT"); };
 	if (start < 0 || copiedScreenWidth > kMaxSequenceLength - start
 	    || (kit && copiedScreenWidth > clip->loopLength - start)) {
@@ -7037,6 +7078,217 @@ static bool snapshotRangeExpression(Action* action, ModelStackWithAutoParam* par
 	return true;
 }
 
+bool InstrumentClipView::moveSelectedNotes(InstrumentClip* destination) {
+	auto* source = getCurrentInstrumentClip();
+	if (!selectionActive || selectedRangeNotes.empty() || destination == source || inGhostPage()
+	    || !currentSong->showGhostNotes || source->section != destination->section) {
+		return false;
+	}
+
+	char sourceMemory[MODEL_STACK_MAX_SIZE];
+	char destinationMemory[MODEL_STACK_MAX_SIZE];
+	auto* sourceModel = setupModelStackWithSong(sourceMemory, currentSong)->addTimelineCounter(source);
+	auto* destinationModel = setupModelStackWithSong(destinationMemory, currentSong)->addTimelineCounter(destination);
+	struct MovingNote {
+		int32_t pitch;
+		Note note;
+		std::array<StolenParamNodes, kNumExpressionDimensions> expression{};
+	};
+	std::vector<MovingNote> moving;
+	std::vector<int32_t> newRows;
+	auto freeExpression = util::finally([&] {
+		for (auto& move : moving) {
+			for (auto& data : move.expression) {
+				if (data.num) {
+					delugeDealloc(data.nodes);
+				}
+			}
+		}
+	});
+	auto reject = [&](const char* oled, const char* seg) {
+		display->displayPopup(display->haveOLED() ? oled : seg);
+		return false;
+	};
+	try {
+		moving.reserve(selectedRangeNotes.size());
+		newRows.reserve(selectedRangeNotes.size());
+		for (const auto& [pitch, pos] : selectedRangeNotes) {
+			auto* sourceRow = source->getNoteRowForYNote(pitch);
+			const auto* note = sourceRow ? sourceRow->notes.getElement(sourceRow->notes.searchExact(pos)) : nullptr;
+			if (!note) {
+				return reject("Selection changed", "SEL");
+			}
+			if (!destination->isScrollWithinRange(0, pitch)
+			    || !currentSong->isYNoteAllowed(pitch, destination->inScaleMode)) {
+				return reject("Pitch outside destination", "FIT");
+			}
+			auto* row = destination->getNoteRowForYNote(pitch);
+			int32_t length = row ? destinationModel->addNoteRow(pitch, row)->getLoopLength() : destination->loopLength;
+			if (note->pos < 0 || static_cast<int64_t>(note->pos) + note->length > length) {
+				return reject("Notes don't fit", "FIT");
+			}
+			if (row) {
+				for (int32_t i = 0; i < row->notes.getNumElements(); ++i) {
+					if (selectionPasteOverlaps(note, 1, 0, *row->notes.getElement(i), length)) {
+						return reject("Notes overlap", "OVLP");
+					}
+				}
+			}
+			else if (newRows.empty() || newRows.back() != pitch) {
+				newRows.push_back(pitch);
+			}
+			moving.push_back({pitch, *note});
+		}
+	} catch (deluge::exception) {
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return false;
+	}
+
+	// A separate closed selection action uses the same stable row identities as transpose,
+	// while keeping the earlier transpose and this move as separate Undo steps.
+	Action* action = actionLogger.getNewAction(ActionType::SELECTION_EDIT, ActionAddition::NOT_ALLOWED, false);
+	if (!action) {
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return false;
+	}
+	auto rollback = [&](const char* reason = nullptr) {
+		char undoMemory[MODEL_STACK_MAX_SIZE];
+		action->revert(BEFORE, setupModelStackWithSong(undoMemory, currentSong));
+		actionLogger.discardAction(action);
+		for (int32_t pitch : newRows) {
+			int32_t index;
+			if (destination->getNoteRowForYNote(pitch, &index)) {
+				destination->noteRows.deleteNoteRowAtIndex(index);
+			}
+		}
+		if (reason) {
+			return reject(reason, "FIT");
+		}
+		display->displayError(Error::INSUFFICIENT_RAM);
+		return false;
+	};
+	for (int32_t pitch : newRows) {
+		if (!destination->noteRows.insertNoteRowAtY(pitch, nullptr)) {
+			return rollback();
+		}
+	}
+	auto expressionStack = [](ModelStackWithNoteRow* stack, NoteRow* row) {
+		auto* summary = row->paramManager.getExpressionParamSetSummary();
+		return stack->addOtherTwoThingsAutomaticallyGivenNoteRow()->addParamCollection(summary->paramCollection,
+		                                                                               summary);
+	};
+	for (size_t first = 0; first < moving.size();) {
+		int32_t pitch = moving[first].pitch;
+		size_t last = first + 1;
+		while (last < moving.size() && moving[last].pitch == pitch) {
+			++last;
+		}
+		auto* from = source->getNoteRowForYNote(pitch);
+		auto* to = destination->getNoteRowForYNote(pitch);
+		if (!snapshotNoteRangeRow(action, source, from, pitch, 0, true)
+		    || !snapshotNoteRangeRow(action, destination, to, pitch, last - first, true)) {
+			return rollback();
+		}
+
+		auto snapshotExpression = [&](ModelStackWithTimelineCounter* model, NoteRow* row) {
+			if (auto* expression = row->paramManager.getExpressionParamSet()) {
+				auto* stack = expressionStack(model->addNoteRow(pitch, row), row);
+				for (int32_t dimension = 0; dimension < kNumExpressionDimensions; ++dimension) {
+					if (!snapshotRangeExpression(action,
+					                             stack->addAutoParam(dimension, &expression->params[dimension]))) {
+						return false;
+					}
+				}
+			}
+			return true;
+		};
+		if ((from->paramManager.getExpressionParamSet() && !to->paramManager.ensureExpressionParamSetExists(false))
+		    || !snapshotExpression(sourceModel, from) || !snapshotExpression(destinationModel, to)) {
+			return rollback();
+		}
+
+		// Insert all the destination notes before calculating the expression boundaries.
+		auto* toStack = destinationModel->addNoteRow(pitch, to);
+		for (size_t i = first; i < last; ++i) {
+			const Note& note = moving[i].note;
+			if (!to->attemptNoteAdd(note.pos, note.length, note.velocity, note.probability, note.iterance, note.fill,
+			                        toStack, nullptr)) {
+				return rollback("Notes don't fit");
+			}
+			auto* inserted = to->notes.getElement(to->notes.searchExact(note.pos));
+			if (!inserted || inserted->length != note.length) {
+				return rollback("Notes don't fit");
+			}
+			*inserted = note;
+		}
+		first = last;
+	}
+
+	for (auto& move : moving) {
+		auto* from = source->getNoteRowForYNote(move.pitch);
+		auto* to = destination->getNoteRowForYNote(move.pitch);
+		int32_t pos = move.note.pos;
+		if (auto* expression = from->paramManager.getExpressionParamSet()) {
+			auto* rowStack = sourceModel->addNoteRow(move.pitch, from);
+			int32_t span = from->getDistanceToNextNote(pos, rowStack);
+			int32_t length = rowStack->getLoopLength();
+			auto* stack = expressionStack(rowStack, from);
+			for (int32_t dimension = 0; dimension < kNumExpressionDimensions; ++dimension) {
+				auto& parameter = expression->params[dimension];
+				auto* param = stack->addAutoParam(dimension, &parameter);
+				bool wasAutomated = parameter.isAutomated();
+				if (!parameter.stealNodes(param, pos, span, length, nullptr, &move.expression[dimension])) {
+					return rollback();
+				}
+				expression->notifyParamModifiedInSomeWay(param, parameter.getCurrentValue(), true, wasAutomated,
+				                                         parameter.isAutomated());
+			}
+		}
+		if (auto* expression = to->paramManager.getExpressionParamSet()) {
+			auto* rowStack = destinationModel->addNoteRow(move.pitch, to);
+			int32_t span = to->getDistanceToNextNote(pos, rowStack);
+			int32_t length = rowStack->getLoopLength();
+			auto* stack = expressionStack(rowStack, to);
+			for (int32_t dimension = 0; dimension < kNumExpressionDimensions; ++dimension) {
+				auto& data = move.expression[dimension];
+				if (data.num && data.nodes[data.num - 1].pos >= span) {
+					return rollback("Expression doesn't fit");
+				}
+				auto& parameter = expression->params[dimension];
+				if (!parameter.insertStolenNodes(stack->addAutoParam(dimension, &parameter), pos, span, length, nullptr,
+				                                 &data)) {
+					return rollback();
+				}
+			}
+		}
+	}
+
+	source->stopAllNotesPlaying(sourceModel);
+	for (const auto& move : moving) {
+		auto* row = source->getNoteRowForYNote(move.pitch);
+		row->notes.deleteAtIndex(row->notes.searchExact(move.note.pos));
+	}
+	if (action->nextAction) {
+		action->nextAction->openForAdditions = false;
+	}
+	action->openForAdditions = false;
+	actionLogger.deleteLog(AFTER);
+	source->expectEvent();
+	destination->expectEvent();
+	auto selection = std::move(selectedRangeNotes);
+	focusSessionGhostPart(destination);
+	selectedRangeNotes = std::move(selection);
+	selectionActive = true;
+	selectionStartY = destination->yScroll;
+	setRangeViewport();
+	actionLogger.updateAction(action);
+	showSelectionCount();
+	uiTimerManager.setTimer(TimerName::SELECTED_NOTE_PULSE, 50);
+	uiNeedsRendering(this);
+	display->displayPopup(display->haveOLED() ? "Notes moved" : "MOVE");
+	return true;
+}
+
 bool InstrumentClipView::transposeNotesInRange(int32_t offset, bool inOctave, int32_t start, int32_t end,
                                                bool selectedRange) {
 	if (!offset) {
@@ -7154,6 +7406,12 @@ bool InstrumentClipView::transposeNotesInRange(int32_t offset, bool inOctave, in
 				}
 				++movingCount;
 				int64_t noteEnd = static_cast<int64_t>(note.pos) + note.length;
+				if (inGhostPage()
+				    && (ghostSourceEdit(source->y, note.pos, noteEnd) != GhostEditResult::EDITABLE
+				        || ghostSourceEdit(pitch, note.pos, noteEnd) != GhostEditResult::EDITABLE)) {
+					showGhostSourceOnly();
+					return false;
+				}
 				bool blocked = note.pos >= loopLength || note.length > loopLength;
 				auto overlaps = [&](const Note& other) {
 					for (int32_t shift : std::array<int32_t, 3>{-loopLength, 0, loopLength}) {
@@ -7474,6 +7732,12 @@ void InstrumentClipView::setRangeViewport() {
 	rangeYScroll = getCurrentInstrumentClip()->yScroll;
 }
 
+bool InstrumentClipView::canSelectGhostNote(int32_t pitch, const Note& note) {
+	return !inGhostPage()
+	       || ghostSourceEdit(pitch, note.pos, static_cast<int64_t>(note.pos) + note.length)
+	              == GhostEditResult::EDITABLE;
+}
+
 void InstrumentClipView::toggleRangeNote(int32_t x, int32_t y) {
 	auto* clip = getCurrentInstrumentClip();
 	if (clip->output->type == OutputType::KIT) {
@@ -7492,7 +7756,8 @@ void InstrumentClipView::toggleRangeNote(int32_t x, int32_t y) {
 	auto noteKey = [&](int32_t i) { return std::pair{pitch, row->notes.getElement(i)->pos}; };
 	bool remove = true;
 	for (int32_t i = first; i < last && remove; ++i) {
-		remove = std::ranges::binary_search(selectedRangeNotes, noteKey(i));
+		remove = !canSelectGhostNote(pitch, *row->notes.getElement(i))
+		         || std::ranges::binary_search(selectedRangeNotes, noteKey(i));
 	}
 	if (!remove) {
 		try {
@@ -7508,6 +7773,10 @@ void InstrumentClipView::toggleRangeNote(int32_t x, int32_t y) {
 	selectionActive = true;
 	setRangeViewport();
 	for (int32_t i = first; i < last; ++i) {
+		const auto* note = row->notes.getElement(i);
+		if (!canSelectGhostNote(pitch, *note)) {
+			continue;
+		}
 		auto key = noteKey(i);
 		auto found = std::ranges::lower_bound(selectedRangeNotes, key);
 		if (remove) {
@@ -7555,6 +7824,12 @@ void InstrumentClipView::confirmSelectionEdit() {
 }
 
 void InstrumentClipView::clearNoteRange() {
+	if (ghostMovePreview) {
+		display->cancelPopup();
+	}
+	ghostMovePreview = false;
+	ghostMoveOffset = 0;
+	ghostMoveDestination = nullptr;
 	selectionLearnTapPending = false;
 	cancelReverseGesture();
 	bool restoreDisplay = (selectionActive || rangeAnchor >= 0) && getCurrentUI() == this;
@@ -7613,7 +7888,7 @@ void InstrumentClipView::applySelectionGesture() {
 			auto* row = clip->noteRows.getElement(i);
 			for (int32_t j = 0; j < row->notes.getNumElements(); ++j) {
 				int32_t pos = row->notes.getElement(j)->pos;
-				if (selectionSpanContains(row->y, pos)) {
+				if (selectionSpanContains(row->y, pos) && canSelectGhostNote(row->y, *row->notes.getElement(j))) {
 					additions.emplace_back(row->y, pos);
 				}
 			}
@@ -7700,7 +7975,7 @@ void InstrumentClipView::renderOLED(deluge::hid::display::oled_canvas::Canvas& c
 			int32_t y = clip->getYVisualFromYNote(row->y, currentSong) - clip->yScroll;
 			for (int32_t j = 0; j < row->notes.getNumElements(); ++j) {
 				int32_t pos = row->notes.getElement(j)->pos;
-				if (selectionSpanContains(row->y, pos)
+				if (selectionSpanContains(row->y, pos) && canSelectGhostNote(row->y, *row->notes.getElement(j))
 				    && !std::ranges::binary_search(selectedRangeNotes, std::pair{static_cast<int32_t>(row->y), pos})) {
 					++add;
 					offscreen += y < 0 || y >= kDisplayHeight || pos < start || pos >= end;
@@ -8022,6 +8297,9 @@ shiftAllColour:
 static const uint32_t noteNudgeUIModes[] = {UI_MODE_NOTES_PRESSED, UI_MODE_HOLDING_HORIZONTAL_ENCODER_BUTTON, 0};
 
 ActionResult InstrumentClipView::horizontalEncoderAction(int32_t offset) {
+	if (ghostMovePreview) {
+		return ActionResult::DEALT_WITH;
+	}
 	selectionLearnTapPending = false;
 	exitedShortcutOverview = true;
 	uiNeedsRendering(this);
@@ -8983,7 +9261,8 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
 						if (notePos >= squareEnd) {
 							break;
 						}
-						preview |= selectionSpanContains(pitch, notePos);
+						preview |= selectionSpanContains(pitch, notePos)
+						           && canSelectGhostNote(pitch, *row->notes.getElement(i));
 					}
 				}
 				if (preview) {
