@@ -260,7 +260,7 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 		    && Buttons::isButtonPressed(X_ENC)) {
 			return ActionResult::DEALT_WITH;
 		}
-		if (b == X_ENC && on) {
+		if (b == X_ENC && on && runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::NoteTimeReverse)) {
 			reverseButtonArmed = reversePads[0] < 0 && reversePads[1] < 0 && isNoUIModeActive()
 			                     && !Buttons::isShiftButtonPressed() && !Buttons::isButtonPressed(Y_ENC)
 			                     && !Buttons::isButtonPressed(LEARN);
