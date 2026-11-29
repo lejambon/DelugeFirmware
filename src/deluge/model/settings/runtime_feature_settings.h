@@ -72,6 +72,7 @@ enum RuntimeFeatureSettingType : uint32_t {
 	RoundedCorners,
 	ShortcutOverlay,
 	NoteSelection,
+	NoteTimeReverse,
 	MaxElement // Keep as boundary
 };
 

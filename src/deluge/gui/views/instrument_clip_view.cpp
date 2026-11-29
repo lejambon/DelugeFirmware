@@ -297,7 +297,7 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 		    && Buttons::isButtonPressed(X_ENC)) {
 			return ActionResult::DEALT_WITH;
 		}
-		if (b == X_ENC && on) {
+		if (b == X_ENC && on && runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::NoteTimeReverse)) {
 			reverseButtonArmed = !selectionActive && rangeAnchor < 0 && reversePads[0] < 0 && reversePads[1] < 0
 			                     && isNoUIModeActive() && !Buttons::isShiftButtonPressed()
 			                     && !Buttons::isButtonPressed(Y_ENC) && !Buttons::isButtonPressed(LEARN);
@@ -368,19 +368,19 @@ ActionResult InstrumentClipView::buttonAction(deluge::hid::Button b, bool on, bo
 		ghostSelectPressed = false;
 		return ActionResult::DEALT_WITH;
 	}
-	if (b == SELECT_ENC && on && getCurrentUI() == this && isNoUIModeActive()
-	    && Buttons::isButtonPressed(CROSS_SCREEN_EDIT)
+	if (b == SELECT_ENC && on && runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::GhostNotes)
+	    && getCurrentUI() == this && isNoUIModeActive() && Buttons::isButtonPressed(CROSS_SCREEN_EDIT)
 	    && (getCurrentOutputType() == OutputType::SYNTH || getCurrentOutputType() == OutputType::MIDI_OUT)) {
 		if (inCardRoutine || sdRoutineLock) {
 			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 		}
 		ghostSelectPressed = true;
 		syncGhostFocus();
-		currentSong->showGhostNotes = !currentSong->showGhostNotes;
-		if (currentSong->showGhostNotes && ghostEntryPosition >= 0) {
+		currentSong->ghostNotesHidden = !currentSong->ghostNotesHidden;
+		if (currentSong->areGhostNotesVisible() && ghostEntryPosition >= 0) {
 			prepareGhostPage();
 		}
-		bool enabled = currentSong->showGhostNotes;
+		bool enabled = currentSong->areGhostNotesVisible();
 		display->displayPopup(display->haveOLED() ? (enabled ? "Ghost notes on" : "Ghost notes off")
 		                                          : (enabled ? "GHST" : "OFF"));
 		uiNeedsRendering(this);
@@ -2039,10 +2039,11 @@ bool InstrumentClipView::changeOutputType(OutputType newOutputType) {
 }
 
 void InstrumentClipView::selectEncoderAction(int8_t offset) {
-	if (getCurrentUI() == this && isNoUIModeActive() && Buttons::isButtonPressed(deluge::hid::button::CROSS_SCREEN_EDIT)
+	if (runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::GhostNotes) && getCurrentUI() == this
+	    && isNoUIModeActive() && Buttons::isButtonPressed(deluge::hid::button::CROSS_SCREEN_EDIT)
 	    && (getCurrentOutputType() == OutputType::SYNTH || getCurrentOutputType() == OutputType::MIDI_OUT)) {
 		Buttons::considerCrossScreenReleaseForCrossScreenMode = false;
-		if (!currentSong->showGhostNotes) {
+		if (!currentSong->areGhostNotesVisible()) {
 			display->displayPopup(display->haveOLED() ? "Ghost notes off" : "OFF");
 		}
 		else if (!sdRoutineLock && playbackHandler.recording == RecordingMode::OFF) {
@@ -7091,7 +7092,7 @@ static bool snapshotRangeExpression(Action* action, ModelStackWithAutoParam* par
 bool InstrumentClipView::moveSelectedNotes(InstrumentClip* destination) {
 	auto* source = getCurrentInstrumentClip();
 	if (!selectionActive || selectedRangeNotes.empty() || destination == source || inGhostPage()
-	    || !currentSong->showGhostNotes || source->section != destination->section) {
+	    || !currentSong->areGhostNotesVisible() || source->section != destination->section) {
 		return false;
 	}
 
@@ -9290,7 +9291,7 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
 		                    currentSong->xZoom[NAVIGATION_CLIP], kDisplayWidth, kDisplayWidth + kSideBarWidth,
 		                    drawUndefinedArea);
 	}
-	if (getCurrentUI() == this && currentSong->showGhostNotes) {
+	if (getCurrentUI() == this && currentSong->areGhostNotesVisible()) {
 		renderGhostNotes(whichRows, image, occupancyMask);
 	}
 	render_selected_note_pulse(whichRows, image);

@@ -220,6 +220,9 @@ void RuntimeFeatureSettings::init() {
 
 	SetupOnOffSetting(settings[RuntimeFeatureSettingType::NoteSelection], STRING_FOR_COMMUNITY_FEATURE_NOTE_SELECTION,
 	                  "noteSelection", RuntimeFeatureStateToggle::Off);
+	SetupOnOffSetting(settings[RuntimeFeatureSettingType::NoteTimeReverse],
+	                  STRING_FOR_COMMUNITY_FEATURE_NOTE_TIME_REVERSE, "noteTimeReverse",
+	                  RuntimeFeatureStateToggle::Off);
 }
 
 void RuntimeFeatureSettings::factoryReset(bool showPopup) {
