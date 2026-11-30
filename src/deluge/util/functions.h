@@ -34,9 +34,12 @@
 #include <cstring>
 #include <string>
 
+namespace deluge::gui {
 class UI;
-
-extern UI* getCurrentUI();
+UI* getCurrentUI();
+} // namespace deluge::gui
+using deluge::gui::getCurrentUI;
+using deluge::gui::UI;
 
 extern const uint8_t modButtonX[];
 extern const uint8_t modButtonY[];
@@ -381,8 +384,10 @@ int32_t howMuchMoreMagnitude(uint32_t to, uint32_t from);
 /// Fits noteCodeToString() output for any int32_t note code (e.g. "A#-178956973"). Transposition isn't clamped, so
 /// note codes can reach octaves needing more than one digit.
 constexpr size_t kNoteCodeStringBufferSize = 13;
-void noteCodeToString(int32_t noteCode, char* buffer, int32_t* getLengthWithoutDot = nullptr,
-                      bool appendOctaveNo = true);
+/// Pass useSharpsForNoteNames() (model/song/note_spelling.h) for useSharps to follow the song key. Nothing is
+/// defaulted, so that no caller gets a spelling it didn't choose.
+void noteCodeToString(int32_t noteCode, char* buffer, int32_t* getLengthWithoutDot, bool appendOctaveNo,
+                      bool useSharps);
 void concatenateLines(const char* lines[], size_t numLines, char* resultString);
 double ConvertFromIeeeExtended(unsigned char* bytes /* LCN */);
 int32_t divide_round_negative(int32_t dividend, int32_t divisor);

@@ -32,6 +32,7 @@
 #include "model/clip/instrument_clip.h"
 #include "model/instrument/non_audio_instrument.h"
 #include "model/note/note_row.h"
+#include "model/song/note_spelling.h"
 #include "model/song/song.h"
 #include "playback/mode/arrangement.h"
 #include "playback/mode/session.h"
@@ -82,7 +83,7 @@ StemExport::StemExport() {
 
 /// starts stem export process which includes setting up UI mode, timer, and preparing
 /// instruments / clips / kit rows for exporting
-void StemExport::startStemExportProcess(StemExportType stemExportType) {
+PLACE_SDRAM_TEXT void StemExport::startStemExportProcess(StemExportType stemExportType) {
 	// in case playback is active when you start stem export, stop it.
 	stopPlayback();
 
@@ -1144,7 +1145,7 @@ bool StemExport::setWavFileNameForStemExport(StemExportType stemExportType, Outp
 	// get song root note
 	char noteName[kNoteCodeStringBufferSize];
 	int32_t isNatural = 1; // gets modified inside noteCodeToString to be 0 if sharp.
-	noteCodeToString(currentSong->key.rootNote, noteName, &isNatural);
+	noteCodeToString(currentSong->key.rootNote, noteName, &isNatural, true, useSharpsForNoteNames());
 
 	// get song scale
 	const char* scaleName = getScaleName(currentSong->getCurrentScale());
