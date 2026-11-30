@@ -20,10 +20,16 @@
 #include "model/consequence/consequence.h"
 #include <cstdint>
 
-class ConsequenceScaleAddNote final : public Consequence {
+// A confirmed placement is a sequence of adjacent swaps between the start and end rows.
+class ConsequenceSectionReorder final : public Consequence {
 public:
-	ConsequenceScaleAddNote(int32_t newNoteWithinOctave);
-	Error revert(TimeType time, ModelStack* modelStack) override;
+	ConsequenceSectionReorder(uint8_t first_section, uint8_t second_section)
+	    : first_section_(first_section), second_section_(second_section) {}
+	Error revert(TimeType time, ModelStack* model_stack) override;
+	static void moveSection(Song& song, uint8_t from_section, uint8_t to_section);
+	static void swapSections(Song& song, uint8_t first_section, uint8_t second_section);
 
-	uint8_t noteWithinOctave;
+private:
+	uint8_t first_section_;
+	uint8_t second_section_;
 };

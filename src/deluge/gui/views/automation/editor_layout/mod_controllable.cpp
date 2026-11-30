@@ -34,6 +34,8 @@ namespace params = deluge::modulation::params;
 
 using namespace deluge::gui;
 
+namespace deluge::gui {
+
 constexpr int32_t kParamNodeWidth = 3;
 
 // VU meter style colours for the automation editor
@@ -86,7 +88,7 @@ const int32_t patchCableMaxPadDisplayValues[kDisplayHeight] = {-97, -65, -33, -1
 // y = 1 ::  17 <  18 <  32
 // y = 0 ::  0  <   0 <  16
 
-PLACE_SDRAM_BSS AutomationEditorLayoutModControllable automationEditorLayoutModControllable{};
+AutomationEditorLayoutModControllable automationEditorLayoutModControllable{};
 
 // gets the length of the clip, renders the pads corresponding to current parameter values set up to the
 // clip length renders the undefined area of the clip that the user can't interact with
@@ -647,6 +649,7 @@ bool AutomationEditorLayoutModControllable::recordAutomationSinglePadPress(int32
 		instrumentClipView.editPadPresses[i].isActive = true;
 		instrumentClipView.editPadPresses[i].yDisplay = yDisplay;
 		instrumentClipView.editPadPresses[i].xDisplay = xDisplay;
+		instrumentClipView.editPadPresses[i].yNoteOverride.reset();
 		instrumentClipView.numEditPadPresses++;
 		instrumentClipView.numEditPadPressesPerNoteRowOnScreen[yDisplay]++;
 		enterUIMode(UI_MODE_NOTES_PRESSED);
@@ -1377,5 +1380,7 @@ int32_t AutomationEditorLayoutModControllable::calculateAutomationKnobPosForModE
 
 	return newKnobPos;
 }
+
+} // namespace deluge::gui
 
 //}; // namespace deluge::gui::views::automation::editor_layout
