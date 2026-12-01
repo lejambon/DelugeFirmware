@@ -223,6 +223,11 @@ ActionResult SessionView::buttonAction(deluge::hid::Button b, bool on, bool inCa
 	if (b == SESSION_VIEW && on && runtimeFeatureSettings.isOn(RuntimeFeatureSettingType::SectionPlacement)
 	    && getRootUI() == this && currentUIMode == UI_MODE_HOLDING_SECTION_PAD && !Buttons::isShiftButtonPressed()
 	    && (currentSong->sessionLayout == SessionLayoutTypeRows || gridModeActive == SessionGridModeEdit)) {
+		if (section_move_start_ >= 0) {
+			// Leave the reorder active until the section pad is released.
+			sessionButtonActive = false;
+			return ActionResult::DEALT_WITH;
+		}
 		if (inCardRoutine || sdRoutineLock) {
 			return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 		}
