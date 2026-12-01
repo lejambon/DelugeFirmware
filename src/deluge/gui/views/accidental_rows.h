@@ -82,6 +82,7 @@ public:
 	/// they share. occupancyMask must not be null.
 	static void render(YNoteRange hidden, RGB rowColour, bool allowNoteTails, TimelineView* view, RGB* image,
 	                   uint8_t* occupancyMask, int32_t renderWidth, int32_t xScroll, uint32_t xZoom);
+	static RGB accidentalColour(RGB colour);
 
 private:
 	/// Per pad row, the hidden pitch being auditioned on it, if any

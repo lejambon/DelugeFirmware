@@ -51,6 +51,7 @@ class CopiedNoteRow;
 class ParamNode;
 class ModelStackWithTimelineCounter;
 class ModelStackWithNoteRow;
+class ClipInstance;
 
 /// How long an edit pad must have been down to count as held rather than as part of a quick tap or chord: 80 ms, in
 /// samples (roughly 44 per ms). Only once it is held does another press to its right on the same row edit the note's
@@ -91,8 +92,6 @@ static constexpr const char* PATTERN_FILE_VERSION = "0.0.1";
 namespace deluge::gui {
 
 enum class NudgeMode { QUANTIZE, QUANTIZE_ALL };
-
-class ClipInstance;
 
 class InstrumentClipView final : public ClipView, public InstrumentClipMinder {
 public:
@@ -471,6 +470,7 @@ private:
 	GhostEditResult ghostRepeatEdit(int32_t start, int64_t end);
 	GhostEditResult ghostPadEdit(int32_t x, int32_t y);
 	bool ghostPadEditable(int32_t x, int32_t y);
+	int32_t ghostPitchForPad(int32_t x, int32_t y);
 	void showGhostSourceOnly();
 	void startGhostCue(GhostCue cue);
 	void editableGhostColumns(int32_t& first, int32_t& last, bool& fullPage);

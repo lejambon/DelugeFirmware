@@ -23,13 +23,11 @@
 
 namespace deluge::gui {
 
-namespace {
 /// Washed-out version of a row colour, for notes outside the song's scale
-RGB accidentalColour(RGB c) {
+RGB AccidentalRows::accidentalColour(RGB c) {
 	RGB grey = RGB::monochrome((c.r + c.g + c.b) / 3);
 	return RGB::average(c, grey).adjustFractional(3, 4);
 }
-} // namespace
 
 AccidentalRows::Layout::Layout() {
 	InstrumentClip* clip = getCurrentInstrumentClip();

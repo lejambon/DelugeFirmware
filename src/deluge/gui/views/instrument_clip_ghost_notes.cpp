@@ -4,6 +4,7 @@
  */
 
 #include "gui/colour/colour.h"
+#include "gui/ui/sound_editor.h"
 #include "gui/ui/ui.h"
 #include "gui/views/arranger_view.h"
 #include "gui/views/composition_timing.h"
@@ -71,21 +72,37 @@ int32_t forwardCoverage(NoteRow& row, int32_t first, int32_t end, int32_t length
 	}
 	auto* prior = row.notes.getElement(i - 1);
 	if (prior) {
-		return tails && static_cast<int64_t>(prior->pos) + prior->length > first ? 1 : 0;
+		return static_cast<int64_t>(prior->pos) + prior->length > first
+		               && NoteRow::noteHasTail(prior, tails, currentSong)
+		           ? 1
+		           : 0;
 	}
 	auto* last = row.notes.getLast();
-	return tails && wrap && static_cast<int64_t>(last->pos) + last->length > static_cast<int64_t>(first) + length ? 1
-	                                                                                                              : 0;
+	return wrap && static_cast<int64_t>(last->pos) + last->length > static_cast<int64_t>(first) + length
+	               && NoteRow::noteHasTail(last, tails, currentSong)
+	           ? 1
+	           : 0;
 }
 
 int32_t backwardCoverage(NoteRow& row, int32_t first, int32_t end, int32_t length, bool tails) {
 	if (!tails) {
-		// One-shot instruments trigger at the reflected note position, including tick zero.
-		if (!first && row.notes.getElement(0)->pos == 0) {
+		// Backward one-shots trigger at their reflected start. A lock can give an individual
+		// note a tail, in which case it instead triggers at its reflected end below.
+		int32_t firstPos = std::max<int32_t>(1, length - end + 1);
+		int32_t endPos = length - std::max<int32_t>(first, 1) + 1;
+		const auto* atZero = row.notes.getElement(0);
+		if (!first && atZero->pos == 0 && !NoteRow::noteHasTail(atZero, false, currentSong)) {
 			return 2;
 		}
-		return forwardCoverage(row, std::max<int32_t>(1, length - end + 1), length - std::max<int32_t>(first, 1) + 1,
-		                       length, false, false);
+		for (int32_t i = row.notes.search(firstPos, GREATER_OR_EQUAL); i < row.notes.getNumElements(); ++i) {
+			const auto* note = row.notes.getElement(i);
+			if (note->pos >= endPos) {
+				break;
+			}
+			if (!NoteRow::noteHasTail(note, false, currentSong)) {
+				return 2;
+			}
+		}
 	}
 
 	int32_t sourceFirst = length - end;
@@ -95,14 +112,15 @@ int32_t backwardCoverage(NoteRow& row, int32_t first, int32_t end, int32_t lengt
 	int32_t coverage = 0;
 	if (note) {
 		int64_t noteEnd = static_cast<int64_t>(note->pos) + note->length;
-		if (noteEnd > sourceFirst) {
+		if (noteEnd > sourceFirst && NoteRow::noteHasTail(note, tails, currentSong)) {
 			if (noteEnd <= sourceEnd) {
 				return 2;
 			}
 			coverage = 1;
 			// This note is already sounding at the start of the square. An earlier note may start inside it.
 			auto* earlier = row.notes.getElement(index - 1);
-			if (earlier && static_cast<int64_t>(earlier->pos) + earlier->length > sourceFirst) {
+			if (earlier && static_cast<int64_t>(earlier->pos) + earlier->length > sourceFirst
+			    && NoteRow::noteHasTail(earlier, tails, currentSong)) {
 				return 2;
 			}
 		}
@@ -111,7 +129,7 @@ int32_t backwardCoverage(NoteRow& row, int32_t first, int32_t end, int32_t lengt
 	// A note extending past the forward loop boundary starts partway through a reverse pass.
 	auto* last = row.notes.getLast();
 	int64_t overshoot = static_cast<int64_t>(last->pos) + last->length - length;
-	if (overshoot > sourceFirst) {
+	if (overshoot > sourceFirst && NoteRow::noteHasTail(last, tails, currentSong)) {
 		return overshoot <= sourceEnd ? 2 : 1;
 	}
 	return coverage;
@@ -170,7 +188,8 @@ void InstrumentClipView::restoreGhostFocusPosition(deluge::gui::composition::Gho
 }
 
 bool InstrumentClipView::inGhostPage() const {
-	return currentSong && getCurrentUI() == this && currentSong->areGhostNotesVisible()
+	bool editingProjectedNotes = getRootUI() == this && getCurrentUI() == &soundEditor && soundEditor.inNoteEditor();
+	return currentSong && (getCurrentUI() == this || editingProjectedNotes) && currentSong->areGhostNotesVisible()
 	       && ghostFocusPosition.entryOutput && ghostFocusClip == getCurrentClip()
 	       && ghostInstanceStart == currentSong->lastClipInstanceEnteredStartPos;
 }
@@ -233,11 +252,50 @@ InstrumentClipView::GhostEditResult InstrumentClipView::ghostPadEdit(int32_t x, 
 	if (right > ghostPageEnd() - ghostFocusPosition.loopStart) {
 		return GhostEditResult::OUTSIDE;
 	}
-	return ghostSourceEdit(getCurrentInstrumentClip()->getYNoteFromYDisplay(y, currentSong), left, right);
+	return ghostSourceEdit(ghostPitchForPad(x, y), left, right);
 }
 
 bool InstrumentClipView::ghostPadEditable(int32_t x, int32_t y) {
 	return ghostPadEdit(x, y) == GhostEditResult::EDITABLE;
+}
+
+int32_t InstrumentClipView::ghostPitchForPad(int32_t x, int32_t y) {
+	auto* clip = getCurrentInstrumentClip();
+	const int32_t anchor = clip->getYNoteFromYDisplay(y, currentSong);
+	auto hidden = AccidentalRows::Layout().hiddenYNotes(y);
+	if (!hidden) {
+		return anchor;
+	}
+	const int32_t relativeStart = ghostFocusPosition.pageStart - ghostInstanceStart;
+	const int32_t first = std::max<int32_t>(0, relativeStart + ghostPageOffset(x));
+	const int32_t end = std::min(ghostPageEnd() - ghostInstanceStart, relativeStart + ghostPageOffset(x + 1));
+	char memory[MODEL_STACK_MAX_SIZE];
+	auto* model = currentSong->setupModelStackWithCurrentClip(memory);
+	auto occupiesPad = [&](int32_t pitch) {
+		auto* stack = clip->getNoteRowForYNote(pitch, model);
+		auto* row = stack->getNoteRowAllowNull();
+		if (first >= end || !row || !row->notes.getNumElements() || stack->getLoopLength() <= 0) {
+			return false;
+		}
+		if (ghostSourceEdit(pitch, getPosFromSquare(x), getPosFromSquare(x + 1)) == GhostEditResult::EDITABLE) {
+			SquareInfo square;
+			row->getSquareInfo(x, stack->getLoopLength(), square);
+			return square.numNotes > 0
+			       && (square.squareType != SQUARE_NOTE_TAIL
+			           || NoteRow::noteHasTail(square.firstNote, clip->allowNoteTails(stack), currentSong));
+		}
+		return ghostCoverage(*row, first, end, stack->getLoopLength(), row->getEffectiveSequenceDirectionMode(stack),
+		                     clip->allowNoteTails(stack))
+		       > 0;
+	};
+	if (!occupiesPad(anchor)) {
+		for (int32_t pitch = hidden->first; pitch <= hidden->last; ++pitch) {
+			if (occupiesPad(pitch)) {
+				return pitch;
+			}
+		}
+	}
+	return anchor;
 }
 
 void InstrumentClipView::showGhostSourceOnly() {
@@ -352,7 +410,7 @@ bool InstrumentClipView::ghostNudgeEditable(int32_t offset) {
 		if (!press.isActive) {
 			continue;
 		}
-		auto* row = clip->getNoteRowOnScreen(press.yDisplay, currentSong);
+		auto* row = accidentalRows.noteRowForPress(press);
 		const auto* note = row ? row->notes.getElement(row->notes.searchExact(press.intendedPos)) : nullptr;
 		if (!note) {
 			showGhostSourceOnly();
@@ -807,8 +865,11 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 	int32_t visibleEnd = ends.back();
 
 	std::array<int32_t, kDisplayHeight> pitches;
+	std::array<std::optional<YNoteRange>, kDisplayHeight> hiddenPitches;
+	AccidentalRows::Layout layout;
 	for (int32_t y = 0; y < kDisplayHeight; ++y) {
 		pitches[y] = active->getYNoteFromYDisplay(y, currentSong);
+		hiddenPitches[y] = layout.hiddenYNotes(y);
 	}
 
 	std::array<std::array<uint8_t, kDisplayWidth>, kDisplayHeight> ghostStrength{};
@@ -829,64 +890,77 @@ void InstrumentClipView::renderGhostNotes(uint32_t whichRows, RGB image[][kDispl
 				if (!(whichRows & (1 << y))) {
 					continue;
 				}
-				auto* stack = clip->getNoteRowForYNote(pitches[y], model);
-				auto* row = stack->getNoteRowAllowNull();
-				if (!row || !row->notes.getNumElements()) {
-					continue;
-				}
-				int32_t length = stack->getLoopLength();
-				if (length <= 0) {
-					continue;
-				}
-				auto direction = row->getEffectiveSequenceDirectionMode(stack);
-				bool tails = clip->allowNoteTails(stack);
-				std::array<RGB, kDisplayWidth> editableNotes{};
-				std::array<uint8_t, kDisplayWidth> editableOccupancy{};
-				std::array<bool, kDisplayWidth> editableColumns{};
-				if (focused) {
-					int32_t first = kDisplayWidth;
-					int32_t last = 0;
-					for (int32_t x = 0; x < kDisplayWidth; ++x) {
-						editableColumns[x] = ghostPadEditable(x, y);
-						if (editableColumns[x]) {
-							first = std::min(first, x);
-							last = x + 1;
-						}
+				auto drawPitch = [&](int32_t pitch, bool accidental) {
+					auto* stack = clip->getNoteRowForYNote(pitch, model);
+					auto* row = stack->getNoteRowAllowNull();
+					if (!row || !row->notes.getNumElements()) {
+						return;
 					}
-					if (first < last) {
-						row->renderRow(this, rowColour[y], rowTailColour[y], rowBlurColour[y], editableNotes.data(),
-						               editableOccupancy.data(), false, length, tails, kDisplayWidth,
-						               pageStart - ghostFocusPosition.loopStart, currentSong->xZoom[NAVIGATION_CLIP],
-						               first, last, false);
+					int32_t length = stack->getLoopLength();
+					if (length <= 0) {
+						return;
 					}
-				}
-				for (int32_t x = 0; x < kDisplayWidth; ++x) {
-					if (editableColumns[x]) {
-						if (editableOccupancy[x]) {
-							focusedNotes[y][x] = true;
-							image[y][x] = editableNotes[x];
-							if (occupancyMask) {
-								occupancyMask[y][x] = editableOccupancy[x];
+					auto direction = row->getEffectiveSequenceDirectionMode(stack);
+					bool tails = clip->allowNoteTails(stack);
+					RGB colour = accidental ? AccidentalRows::accidentalColour(rowColour[y]) : rowColour[y];
+					RGB tail = accidental ? colour.forTail() : rowTailColour[y];
+					RGB blur = accidental ? colour.forBlur() : rowBlurColour[y];
+					std::array<RGB, kDisplayWidth> editableNotes{};
+					std::array<uint8_t, kDisplayWidth> editableOccupancy{};
+					std::array<bool, kDisplayWidth> editableColumns{};
+					if (focused) {
+						int32_t first = kDisplayWidth;
+						int32_t last = 0;
+						for (int32_t x = 0; x < kDisplayWidth; ++x) {
+							editableColumns[x] = !focusedNotes[y][x]
+							                     && ends[x] == static_cast<int64_t>(pageStart) + ghostPageOffset(x + 1)
+							                     && ghostSourceEdit(pitch, getPosFromSquare(x), getPosFromSquare(x + 1))
+							                            == GhostEditResult::EDITABLE;
+							if (editableColumns[x]) {
+								first = std::min(first, x);
+								last = x + 1;
 							}
 						}
-						continue;
-					}
-					int32_t first = std::max<int32_t>(start, starts[x]);
-					int32_t last = std::min(end, ends[x]);
-					if (first >= last || (!focused && ghostStrength[y][x] == 2)) {
-						continue;
-					}
-					int32_t strength = ghostCoverage(*row, first - start, last - start, length, direction, tails);
-					if (strength && !focused) {
-						ghostStrength[y][x] = std::max<int32_t>(ghostStrength[y][x], strength);
-					}
-					else if (strength) {
-						focusedNotes[y][x] = true;
-						RGB colour = strength == 2 ? rowColour[y] : rowTailColour[y];
-						image[y][x] = colour.adjustFractional(1, 10);
-						if (occupancyMask) {
-							occupancyMask[y][x] = 64;
+						if (first < last) {
+							row->renderRow(
+							    this, colour, tail, blur, editableNotes.data(), editableOccupancy.data(), false, length,
+							    tails, kDisplayWidth, pageStart - ghostFocusPosition.loopStart,
+							    currentSong->xZoom[NAVIGATION_CLIP], first, last, false, row->locksTakeEffect(clip));
 						}
+					}
+					for (int32_t x = 0; x < kDisplayWidth; ++x) {
+						if (editableColumns[x]) {
+							if (editableOccupancy[x]) {
+								focusedNotes[y][x] = true;
+								image[y][x] = editableNotes[x];
+								if (occupancyMask) {
+									occupancyMask[y][x] = editableOccupancy[x];
+								}
+							}
+							continue;
+						}
+						int32_t first = std::max(start, starts[x]);
+						int32_t last = std::min(end, ends[x]);
+						if (first >= last || (focused ? focusedNotes[y][x] : ghostStrength[y][x] == 2)) {
+							continue;
+						}
+						int32_t strength = ghostCoverage(*row, first - start, last - start, length, direction, tails);
+						if (strength && !focused) {
+							ghostStrength[y][x] = std::max<int32_t>(ghostStrength[y][x], strength);
+						}
+						else if (strength) {
+							focusedNotes[y][x] = true;
+							image[y][x] = (strength == 2 ? colour : tail).adjustFractional(1, 10);
+							if (occupancyMask) {
+								occupancyMask[y][x] = 64;
+							}
+						}
+					}
+				};
+				drawPitch(pitches[y], false);
+				if (auto hidden = hiddenPitches[y]) {
+					for (int32_t pitch = hidden->first; pitch <= hidden->last; ++pitch) {
+						drawPitch(pitch, true);
 					}
 				}
 			}

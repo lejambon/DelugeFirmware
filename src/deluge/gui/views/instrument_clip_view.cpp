@@ -2201,7 +2201,14 @@ ActionResult InstrumentClipView::padAction(int32_t x, int32_t y, int32_t velocit
 		return ActionResult::DEALT_WITH;
 	}
 	if (velocity && x < kDisplayWidth && inGhostPage()) {
-		auto result = ghostPadEdit(x, y);
+		auto result = ghostRepeatEdit(getPosFromSquare(x), getPosFromSquare(x + 1));
+		if (getPosFromSquare(x + 1) > ghostPageEnd() - ghostFocusPosition.loopStart) {
+			result = GhostEditResult::OUTSIDE;
+		}
+		if (result == GhostEditResult::EDITABLE && isUIModeActive(UI_MODE_AUDITIONING)
+		    && automationView.isNoteVelocityEditorShortcut(x, y)) {
+			result = ghostPadEdit(x, y);
+		}
 		// Shift shortcuts open parameter controls independently of the pad's time position.
 		// The audition + velocity shortcut enters a note editor and still uses the pad guard.
 		bool auditioning = isUIModeActive(UI_MODE_AUDITIONING);
@@ -2773,28 +2780,49 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
 				}
 			}
 
-			// Otherwise, if the in-scale row has no note here, look for an accidental here
+			// A visible accidental can be on a different source row than the pad's in-scale row.
 			if (!routed) {
-				SquareInfo squareInfo;
-				NoteRow* inScaleRow = modelStackWithNoteRow->getNoteRowAllowNull();
-				if (inScaleRow) {
-					inScaleRow->getSquareInfo(xDisplay, modelStackWithNoteRow->getLoopLength(), squareInfo);
+				int32_t pitch = inGhostPage() ? ghostPitchForPad(xDisplay, yDisplay)
+				                              : AccidentalRows::Layout().pitchForPad(xDisplay, yDisplay);
+				if (pitch >= hidden->first && pitch <= hidden->last) {
+					yNoteOverride = static_cast<int16_t>(pitch);
+					modelStackWithNoteRow = clip->getNoteRowForYNote(pitch, modelStack);
 				}
-				if (!inScaleRow || squareInfo.numNotes == 0) {
-					for (int32_t hiddenY = hidden->first; hiddenY <= hidden->last; hiddenY++) {
-						NoteRow* hiddenRow = clip->getNoteRowForYNote(hiddenY);
-						if (!hiddenRow) {
-							continue;
-						}
-						hiddenRow->getSquareInfo(xDisplay,
-						                         hiddenRow->loopLengthIfIndependent ? hiddenRow->loopLengthIfIndependent
-						                                                            : clip->loopLength,
-						                         squareInfo);
-						if (squareInfo.numNotes > 0) {
-							yNoteOverride = static_cast<int16_t>(hiddenY);
-							modelStackWithNoteRow = clip->getNoteRowForYNote(hiddenY, modelStack);
-							break;
-						}
+			}
+		}
+
+		if (inGhostPage()) {
+			int32_t pitch = yNoteOverride ? *yNoteOverride : clip->getYNoteFromYDisplay(yDisplay, currentSong);
+			int32_t squareEnd = getPosFromSquare(xDisplay + 1);
+			if (squareEnd > ghostPageEnd() - ghostFocusPosition.loopStart
+			    || !requireGhostSourceEdit(pitch, squareStart, squareEnd)) {
+				return;
+			}
+			if (clip->getWrapEditLevel() < clip->loopLength
+			    && ghostRepeatEdit(0, clip->loopLength) != GhostEditResult::EDITABLE) {
+				showGhostSourceOnly();
+				return;
+			}
+			if (auto* row = modelStackWithNoteRow->getNoteRowAllowNull()) {
+				int32_t index = row->notes.search(squareStart, GREATER_OR_EQUAL);
+				if (!index) {
+					const auto* last = row->notes.getLast();
+					if (last && static_cast<int64_t>(last->pos) + last->length > squareStart + clip->loopLength
+					    && !requireGhostSourceEdit(pitch, last->pos, static_cast<int64_t>(last->pos) + last->length)) {
+						return;
+					}
+				}
+				const auto* previous = index ? row->notes.getElement(index - 1) : nullptr;
+				if (previous && static_cast<int64_t>(previous->pos) + previous->length > squareStart) {
+					--index;
+				}
+				for (; index < row->notes.getNumElements(); ++index) {
+					const auto* note = row->notes.getElement(index);
+					if (note->pos >= squareEnd) {
+						break;
+					}
+					if (!requireGhostSourceEdit(pitch, note->pos, static_cast<int64_t>(note->pos) + note->length)) {
+						return;
 					}
 				}
 			}
@@ -2907,8 +2935,6 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
 						newLength = squareWidth; // Protection - otherwise we could end up with a 0-length note!
 					}
 
-					Action* action = actionLogger.getNewAction(ActionType::NOTE_EDIT, ActionAddition::ALLOWED);
-
 					int32_t areaStart, areaWidth;
 					bool actuallyExtendNoteAtStartOfArea = (newLength > oldLength);
 
@@ -2927,6 +2953,13 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
 						areaWidth = oldLength - newLength;
 					}
 
+					if (inGhostPage()
+					    && !requireGhostSourceEdit(noteRow->y, noteStartPos,
+					                               static_cast<int64_t>(noteStartPos)
+					                                   + std::max(oldLength, newLength))) {
+						return;
+					}
+					Action* action = actionLogger.getNewAction(ActionType::NOTE_EDIT, ActionAddition::ALLOWED);
 					noteRow->clearArea(areaStart, areaWidth, modelStackWithNoteRow, action, clip->getWrapEditLevel(),
 					                   actuallyExtendNoteAtStartOfArea);
 
@@ -4272,7 +4305,14 @@ void InstrumentClipView::handleNoteEditorEditPadAction(int32_t x, int32_t y, int
 		}
 	}
 	if (!row_stack) {
-		row_stack = getCurrentInstrumentClip()->getNoteRowOnScreen(y, model_stack);
+		auto* clip = getCurrentInstrumentClip();
+		if (clip->isScaleModeClip()) {
+			int32_t pitch = inGhostPage() ? ghostPitchForPad(x, y) : AccidentalRows::Layout().pitchForPad(x, y);
+			row_stack = clip->getNoteRowForYNote(pitch, model_stack);
+		}
+		else {
+			row_stack = clip->getNoteRowOnScreen(y, model_stack);
+		}
 	}
 	NoteRow* row = row_stack->getNoteRowAllowNull();
 	// when pressing down, check if we're pressing on a valid note pad square
@@ -5039,6 +5079,21 @@ ActionResult InstrumentClipView::scrollVertical(int32_t scrollAmount, bool inCar
 
 	if (inCardRoutine && (draggingNote || draggingNoteRow)) {
 		return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
+	}
+
+	if (draggingNote && inGhostPage()) {
+		for (const auto& press : editPadPresses) {
+			if (!press.isActive || !press.deleteOnScroll || press.isBlurredSquare) {
+				continue;
+			}
+			auto* source = accidentalRows.noteRowForPress(press);
+			int32_t pitch = clip->getYNoteFromYDisplay(press.yDisplay + scrollAmount, currentSong);
+			int64_t end = static_cast<int64_t>(press.intendedPos) + press.intendedLength;
+			if (!source || !requireGhostSourceEdit(source->y, press.intendedPos, end)
+			    || !requireGhostSourceEdit(pitch, press.intendedPos, end)) {
+				return ActionResult::DEALT_WITH;
+			}
+		}
 	}
 
 	bool currentClipIsActive = currentSong->isClipActive(clip);
@@ -7103,6 +7158,14 @@ void InstrumentClipView::nudgeHeldNotesBySemitone(int32_t offset) {
 		if (destY < 0 || destY >= 128) {
 			return;
 		}
+		if (inGhostPage()) {
+			const auto& press = editPadPresses[i];
+			int64_t end = static_cast<int64_t>(press.intendedPos) + press.intendedLength;
+			if (!requireGhostSourceEdit(sourceRow->y, press.intendedPos, end)
+			    || !requireGhostSourceEdit(destY, press.intendedPos, end)) {
+				return;
+			}
+		}
 		destYNotes[i] = destY;
 
 		// Would the note collide with one on the destination row?
@@ -8102,7 +8165,7 @@ void InstrumentClipView::toggleRangeNote(int32_t x, int32_t y) {
 	if (clip->output->type == OutputType::KIT) {
 		return;
 	}
-	int32_t pitch = AccidentalRows::Layout().pitchForPad(x, y);
+	int32_t pitch = inGhostPage() ? ghostPitchForPad(x, y) : AccidentalRows::Layout().pitchForPad(x, y);
 	auto* row = clip->getNoteRowForYNote(pitch);
 	if (!row) {
 		return;
@@ -9642,7 +9705,7 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
 		                    currentSong->xZoom[NAVIGATION_CLIP], kDisplayWidth, kDisplayWidth + kSideBarWidth,
 		                    drawUndefinedArea);
 	}
-	if (getCurrentUI() == this && currentSong->areGhostNotesVisible()) {
+	if (inGhostPage() || (getCurrentUI() == this && currentSong->areGhostNotesVisible())) {
 		renderGhostNotes(whichRows, image, occupancyMask);
 	}
 	render_selected_note_pulse(whichRows, image);
@@ -9676,7 +9739,7 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
 				}
 				auto& colour = image[y][x];
 				bool preview = x == rangeAnchor && y == rangeAnchorY;
-				int32_t pitch = accidentalLayout.pitchForPad(x, y);
+				int32_t pitch = inGhostPage() ? ghostPitchForPad(x, y) : accidentalLayout.pitchForPad(x, y);
 				auto* row = getCurrentInstrumentClip()->getNoteRowForYNote(pitch);
 				if (rangeAnchor >= 0 && rangePads[1] >= 0 && row) {
 					for (int32_t i = row->notes.search(pos, GREATER_OR_EQUAL); i < row->notes.getNumElements(); ++i) {
@@ -9692,8 +9755,15 @@ bool InstrumentClipView::renderMainPads(uint32_t whichRows, RGB image[][kDisplay
 					colour = colour == colours::black ? RGB{15, 15, 15} : RGB::blend(colour, colours::black, 14000);
 				}
 				auto selected = std::ranges::lower_bound(selectedRangeNotes, std::pair{pitch, pos});
-				if (selected != selectedRangeNotes.end() && selected->first == pitch && selected->second < squareEnd) {
-					colour = RGB::blend(colour, colours::black, (AudioEngine::audioSampleTimer & 8192) ? 16000 : 5500);
+				for (; row && selected != selectedRangeNotes.end() && selected->first == pitch
+				       && selected->second < squareEnd;
+				     ++selected) {
+					auto* note = row->notes.getElement(row->notes.searchExact(selected->second));
+					if (note && canSelectGhostNote(pitch, *note)) {
+						colour =
+						    RGB::blend(colour, colours::black, (AudioEngine::audioSampleTimer & 8192) ? 16000 : 5500);
+						break;
+					}
 				}
 			}
 		}
