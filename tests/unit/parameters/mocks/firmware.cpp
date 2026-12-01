@@ -65,7 +65,7 @@ bool isUIModeActive(uint32_t /*unused*/) {
 	unexpectedService();
 }
 } // namespace deluge::gui
-Action* ActionLogger::getNewAction(ActionType /*unused*/, ActionAddition /*unused*/) {
+Action* ActionLogger::getNewAction(ActionType /*unused*/, ActionAddition /*unused*/, bool /*unused*/) {
 	unexpectedService();
 }
 bool PlaybackHandler::isCurrentlyRecording() {
@@ -92,7 +92,7 @@ void Sound::notifyValueChangeViaLPF(int32_t /*unused*/, bool /*unused*/,
 void Sound::recalculatePatchingToParam(uint8_t /*unused*/, ParamManagerForTimeline* /*unused*/) {
 	unexpectedService();
 }
-void Action::recordParamChangeDefinitely(ModelStackWithAutoParam const* /*unused*/, bool /*unused*/) {
+bool Action::recordParamChangeDefinitely(ModelStackWithAutoParam const* /*unused*/, bool /*unused*/) {
 	unexpectedService();
 }
 bool Action::containsConsequenceParamChange(ParamCollection* /*unused*/, int32_t /*unused*/) {
