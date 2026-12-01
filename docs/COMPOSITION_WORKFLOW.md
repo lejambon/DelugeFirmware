@@ -13,6 +13,10 @@ and **Section Placement** (**SECT**). These switches stay enabled across
 boots. Start with a new song. For chromatic sketching, set **Settings →
 Defaults → Scale → Init Scale → None** before creating the song and clips.
 
+In scale mode, out-of-scale notes appear on a neighboring row. The song key
+determines whether they appear below or above their pitch. Ghost Notes uses the
+focused clip's layout even when the other part is chromatic.
+
 ## 1. Sketch three parts
 
 1. Open **Song** to reach Session. Use the initial synth for **Chords**. Make
@@ -56,6 +60,12 @@ bar of Chords so its full length fits in the one-bar Bass clip.
 With selection finished, hold **Cross-Screen** and turn **Select** to
 switch parts. Grid edits apply to the focused clip.
 
+In scale mode, a selection tap on a shared pad picks the visible pitch. A
+two-pad pitch span includes accidentals assigned to those rows, even when
+another note covers them. With a selection latched, **Shift + press and turn
+Vertical** moves it by scale rows. Pasting or moving a selected note to another
+part keeps its pitch and adds it as an accidental if needed.
+
 ## 3. Place the section twice
 
 1. Stop playback and press **Song** to return to Session. In Rows, hold the
@@ -63,6 +73,8 @@ switch parts. Grid edits apply to the focused clip.
    press **Song**. In Grid, enter **blue edit mode**, hold the **left
    sidebar section pad** beside their row, and press **Song**. Release
    both. The Deluge opens Arranger and prompts for a start.
+   If you turned **Vertical** to reorder a held section in Grid, release the
+   section pad to finish the reorder before holding it again for placement.
 2. Pan with **Horizontal** until bar 1 is visible. Tap its column to
    preview the three parts in teal. Click **Select** to place them across
    bars 1–4. Bass repeats once per bar. If you want a different length,
