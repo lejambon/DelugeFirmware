@@ -54,7 +54,9 @@ import Unwritten from "../../../../components/guidebook/Unwritten.astro"
 
 In a Synth, MIDI or CV Instrument Clip, hold the vertical encoder and tap
 a note start or overlap two pads to enter selection mode. Once active, tap
-note starts to select or deselect them. A pad with multiple starts selects
+note starts to select or deselect them. A tap addresses the pitch shown on
+the pad. If an in-scale note and an accidental share that pad, the in-scale
+note has priority. A pad with multiple starts at the visible pitch selects
 them all if any are unselected, or deselects them all if all are selected.
 Tapping an empty pad or a note tail leaves the selection alone.
 
@@ -65,8 +67,9 @@ entering selection mode and when adding to a selection.
 - On the **same row**, the two columns select note starts between them, including
   both endpoint columns and all pitches, even those above or below the grid.
 - In the **same column**, the two rows select note starts between those pitches,
-  including both endpoint rows, anywhere on the current time page. Scroll to
-  another page and repeat the gesture to add that page's notes.
+  including both endpoint rows, anywhere on the current time page. The span
+  includes accidentals assigned to those rows, even when another note hides
+  them. Scroll to another page and repeat the gesture to add that page's notes.
 
 The OLED previews how many notes the span will add and how many of those are
 offscreen. Shift keeps the same span, whether held or latched. A pad gesture
@@ -78,7 +81,9 @@ The 7-segment display shows SEL between messages.
 Turn the vertical encoder to scroll pitches, even with Shift held or latched.
 Press and turn it to transpose one octave per detent. Add Shift to transpose
 one pitch row per detent, a semitone in chromatic mode or a scale degree in
-scale mode. Clockwise raises pitch. The grid follows the moved notes.
+scale mode. An accidental keeps its signed semitone offset from its display
+row as that row moves. Clockwise raises pitch. The grid follows the moved
+notes.
 Releasing the encoder after a turn keeps the session open.
 
 Click the vertical encoder to confirm, or press Back to cancel the session.
@@ -93,7 +98,9 @@ copying keeps the session open and copies the notes as they sound now.
 
 For a selection copied from a pitched clip, hold Shift and Cross-Screen
 and click the horizontal encoder to paste in place. This retains the exact
-pitch, onset, and duration. In Session it uses the original clip position.
+pitch, onset, duration, and any per-note parameter locks. A pitch outside
+the destination scale appears as an accidental. In Session the paste uses
+the original clip position.
 When copying and pasting between Arranger ghost placements in the same
 song, it uses the original song beat. The paste must fit in the destination
 clip and, in Arranger ghost view, the editable repetition.

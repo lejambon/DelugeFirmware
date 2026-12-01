@@ -24,6 +24,8 @@
 class InstrumentClip;
 class NoteRow;
 
+namespace deluge::gui {
+
 class TimelineView : public RootUI {
 public:
 	TimelineView() = default;
@@ -83,3 +85,7 @@ private:
 	/// This is the direction (-1 or +1).
 	int8_t delayHorizontalZoomMagnitude;
 };
+
+} // namespace deluge::gui
+
+using deluge::gui::TimelineView;

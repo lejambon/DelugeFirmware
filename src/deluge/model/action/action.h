@@ -32,7 +32,10 @@ class AutoParam;
 class ConsequenceParamChange;
 class Note;
 class ActionClipState;
+namespace deluge::gui {
 class RootUI;
+} // namespace deluge::gui
+using deluge::gui::RootUI;
 class Instrument;
 class ClipInstance;
 class Song;
@@ -73,10 +76,9 @@ enum class ActionType {
 	NOTEROW_ROTATE,
 	NOTEROW_LENGTH_EDIT,
 	NOTEROW_HORIZONTAL_SHIFT,
+	SECTION_REORDER,
 	SELECTION_EDIT,
 };
-
-extern EnumStringMap<ActionType, 29> actionTypeMap;
 
 class Action {
 public:
@@ -104,6 +106,9 @@ public:
 
 	ActionType type;
 	bool openForAdditions;
+	/// Set by ActionLogger::invalidateLogs(): what this Action recorded may no longer match the song, so it (and every
+	/// older Action in its list) must be deleted instead of reverted.
+	bool stale = false;
 
 	// A bunch of snapshot-things here store their state both before or after the action - because the action could have
 	// changed these
