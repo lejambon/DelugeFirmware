@@ -2780,13 +2780,36 @@ void InstrumentClipView::editPadAction(bool state, uint8_t yDisplay, uint8_t xDi
 				}
 			}
 
-			// A visible accidental can be on a different source row than the pad's in-scale row.
-			if (!routed) {
-				int32_t pitch = inGhostPage() ? ghostPitchForPad(xDisplay, yDisplay)
-				                              : AccidentalRows::Layout().pitchForPad(xDisplay, yDisplay);
+			if (!routed && inGhostPage()) {
+				int32_t pitch = ghostPitchForPad(xDisplay, yDisplay);
 				if (pitch >= hidden->first && pitch <= hidden->last) {
 					yNoteOverride = static_cast<int16_t>(pitch);
 					modelStackWithNoteRow = clip->getNoteRowForYNote(pitch, modelStack);
+				}
+			}
+			// Otherwise, if the in-scale row has no note here, look for an accidental here
+			else if (!routed) {
+				SquareInfo squareInfo;
+				NoteRow* inScaleRow = modelStackWithNoteRow->getNoteRowAllowNull();
+				if (inScaleRow) {
+					inScaleRow->getSquareInfo(xDisplay, modelStackWithNoteRow->getLoopLength(), squareInfo);
+				}
+				if (!inScaleRow || squareInfo.numNotes == 0) {
+					for (int32_t hiddenY = hidden->first; hiddenY <= hidden->last; hiddenY++) {
+						NoteRow* hiddenRow = clip->getNoteRowForYNote(hiddenY);
+						if (!hiddenRow) {
+							continue;
+						}
+						hiddenRow->getSquareInfo(xDisplay,
+						                         hiddenRow->loopLengthIfIndependent ? hiddenRow->loopLengthIfIndependent
+						                                                            : clip->loopLength,
+						                         squareInfo);
+						if (squareInfo.numNotes > 0) {
+							yNoteOverride = static_cast<int16_t>(hiddenY);
+							modelStackWithNoteRow = clip->getNoteRowForYNote(hiddenY, modelStack);
+							break;
+						}
+					}
 				}
 			}
 		}
@@ -4306,9 +4329,8 @@ void InstrumentClipView::handleNoteEditorEditPadAction(int32_t x, int32_t y, int
 	}
 	if (!row_stack) {
 		auto* clip = getCurrentInstrumentClip();
-		if (clip->isScaleModeClip()) {
-			int32_t pitch = inGhostPage() ? ghostPitchForPad(x, y) : AccidentalRows::Layout().pitchForPad(x, y);
-			row_stack = clip->getNoteRowForYNote(pitch, model_stack);
+		if (inGhostPage() && clip->isScaleModeClip()) {
+			row_stack = clip->getNoteRowForYNote(ghostPitchForPad(x, y), model_stack);
 		}
 		else {
 			row_stack = clip->getNoteRowOnScreen(y, model_stack);
