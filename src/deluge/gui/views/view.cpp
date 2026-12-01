@@ -35,6 +35,7 @@
 #include "gui/ui/ui.h"
 #include "gui/ui_timer_manager.h"
 #include "gui/views/arranger_view.h"
+#include "gui/views/automation/editor_layout/note/velocity.h"
 #include "gui/views/automation_view.h"
 #include "gui/views/instrument_clip_view.h"
 #include "gui/views/performance_view.h"
@@ -93,9 +94,15 @@ namespace encoders = deluge::hid::encoders;
 using namespace deluge;
 using namespace gui;
 
+namespace deluge::gui {
+
 View view{};
 
+} // namespace deluge::gui
+
 extern GlobalMIDICommand pendingGlobalMIDICommand;
+
+namespace deluge::gui {
 
 View::View() {
 	midiLearnFlashOn = false;
@@ -132,7 +139,11 @@ void View::focusRegained() {
 	cachedMaxYDisplayForVUMeterR = 255;
 }
 
+} // namespace deluge::gui
+
 extern GlobalMIDICommand pendingGlobalMIDICommandNumClustersWritten;
+
+namespace deluge::gui {
 
 ActionResult View::buttonAction(deluge::hid::Button b, bool on, bool inCardRoutine) {
 	using namespace deluge::hid::button;
@@ -771,13 +782,14 @@ void View::ccReceivedForMIDILearn(MIDICable& cable, int32_t channel, int32_t cc,
 		if (thingPressedForMidiLearn == MidiLearn::INSTRUMENT_INPUT) {
 
 			// Special case for MIDIInstruments - CCs can learn the input MIDI channel
-			if (getCurrentOutputType() == OutputType::MIDI_OUT) {
+			// In arranger view, the instrument being learned can differ from the current clip's output.
+			if (instrumentPressedForMIDILearn->type == OutputType::MIDI_OUT) {
 
 				// But only if user hasn't already started learning MPE stuff... Or regular note-ons...
 				if (learnedThing->channelOrZone == MIDI_CHANNEL_NONE) {
 					learnedThing->cable = &cable;
 					learnedThing->channelOrZone = channel;
-					getCurrentInstrument()->beenEdited(false);
+					instrumentPressedForMIDILearn->beenEdited(false);
 				}
 			}
 		}
@@ -857,7 +869,21 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
 
 	params::Kind kind = modelStackWithParam->paramCollection->getParamKind();
 
-	int32_t value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
+	// Holding note pads in the clip view and turning the knob for a local (per-voice) param locks it on those notes,
+	// instead of step-automating the param over their region
+	int32_t value;
+	HeldNoteLock held = instrumentClipView.noteLocks.getHeldValue(modelStackWithParam, &value);
+	if (held == HeldNoteLock::NO_NOTE) {
+		return; // No held note plays this param's Sound, so there's nothing to lock it on
+	}
+	bool noteLock = (held == HeldNoteLock::LOCK);
+	if (!noteLock) {
+		value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
+	}
+	HeldPadEdit heldPadEdit = noteLock ? HeldPadEdit::NOTE_LOCK
+	                          : instrumentClipView.noteLocks.automatesHeldNotes(modelStackWithParam)
+	                              ? HeldPadEdit::AUTOMATING
+	                              : HeldPadEdit::NONE;
 	int32_t knobPos = modelStackWithParam->paramCollection->paramValueToKnobPos(value, modelStackWithParam);
 	int32_t newKnobPos = calculateKnobPosForModEncoderTurn(kind, knobPos, offset);
 
@@ -895,10 +921,20 @@ void View::modEncoderAction_existentParam(int32_t whichModEncoder, int32_t offse
 				source2 = paramDescriptor.getTopLevelSource();
 			}
 		}
-		displayModEncoderValuePopup(kind, modelStackWithParam->paramId, newKnobPos, source1, source2);
+		displayModEncoderValuePopup(kind, modelStackWithParam->paramId, newKnobPos, source1, source2, heldPadEdit);
 	}
 
 	if (newKnobPos == knobPos) {
+		return;
+	}
+
+	if (noteLock) {
+		instrumentClipView.noteLocks.setHeldValue(
+		    modelStackWithParam,
+		    modelStackWithParam->paramCollection->knobPosToParamValue(newKnobPos, modelStackWithParam));
+		sendMidiFollowFeedback(modelStackWithParam, newKnobPos);
+		setKnobIndicatorLevel(whichModEncoder);
+		potentiallyMakeItHarderToTurnKnob(whichModEncoder, modelStackWithParam, newKnobPos);
 		return;
 	}
 
@@ -1008,7 +1044,10 @@ ModelStackWithAutoParam* View::getModelStackWithParam(int32_t whichModEncoder, b
 }
 
 // used to get name of parameter assigned to mod encoder
+// parameterName must hold 30 chars. It is always written and terminated: empty if the knob has no param.
 void View::getParameterNameFromModEncoder(int32_t whichModEncoder, char* parameterName) {
+	parameterName[0] = '\0';
+	parameterName[29] = '\0'; // strncpy(..., 29) below doesn't terminate a 29-char name
 	bool noteTailsAllowedBefore;
 	ModelStackWithAutoParam* modelStackWithParam = getModelStackWithParam(whichModEncoder, noteTailsAllowedBefore);
 	if (modelStackWithParam && modelStackWithParam->autoParam) {
@@ -1091,7 +1130,7 @@ void View::potentiallyMakeItHarderToTurnKnob(int32_t whichModEncoder, ModelStack
 }
 
 void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32_t newKnobPos, PatchSource source1,
-                                       PatchSource source2) {
+                                       PatchSource source2, HeldPadEdit heldPadEdit) {
 
 	// Cache last displayed values to avoid unnecessary notifications
 	static params::Kind last_param_kind = params::Kind::NONE;
@@ -1099,6 +1138,8 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
 	static int32_t last_display_value = INT32_MIN;
 	static PatchSource last_source1 = PatchSource::NONE;
 	static PatchSource last_source2 = PatchSource::NONE;
+	static HeldPadEdit last_held_pad_edit = HeldPadEdit::NONE;
+	static uint32_t not_lockable_notice_time = 0; // When the "not lockable" notice went up
 
 	// Display arbitration for multiple mod encoders ("juggling ball" system)
 	static params::Kind display_owner_kind = params::Kind::NONE;
@@ -1118,6 +1159,21 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
 
 	// On OLED, display the name of the parameter on the first line of the popup
 	if (display->haveOLED()) {
+		// In session / arranger view the mod encoders can target a different clip from the last one opened.
+		// That last-opened clip can also have been deleted, leaving Song::currentClip null.
+		Output* output = nullptr;
+		if (isClipContext()) {
+			output = static_cast<Clip*>(activeModControllableModelStack.getTimelineCounter())->output;
+		}
+
+		if (heldPadEdit == HeldPadEdit::NOTE_LOCK) {
+			parameter_name.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NOTE_LOCK_POPUP));
+			parameter_name.append(" ");
+		}
+		else if (heldPadEdit == HeldPadEdit::AUTOMATING) {
+			parameter_name.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NOTE_AUTOMATING_POPUP));
+			parameter_name.append(" ");
+		}
 		if (kind == params::Kind::PATCH_CABLE) {
 			parameter_name.append(sourceToStringShort(source1));
 			parameter_name.append("->");
@@ -1128,8 +1184,9 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
 			parameter_name.append(modulation::params::getPatchedParamShortName(
 			    paramID, (ModControllableAudio*)view.activeModControllableModelStack.modControllable));
 		}
-		else if (isClipContext() && getCurrentOutputType() == OutputType::MIDI_OUT) {
-			MIDIInstrument* midiInstrument = (MIDIInstrument*)getCurrentOutput();
+		else if (output && output->type == OutputType::MIDI_OUT
+		         && (kind == params::Kind::MIDI || kind == params::Kind::EXPRESSION)) {
+			auto* midiInstrument = static_cast<MIDIInstrument*>(output);
 			if (kind == params::Kind::EXPRESSION) {
 				if (paramID == X_PITCH_BEND) {
 					parameter_name.append(deluge::l10n::get(deluge::l10n::String::STRING_FOR_PITCH_BEND));
@@ -1210,6 +1267,30 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
 
 	// Check if we need to update the notification (avoid excessive updates)
 	if (display->haveOLED()) {
+		// The first turn of a param that can't be locked, on each held pad, says so - and that it's being automated
+		// instead - for long enough to read before the values take over
+		constexpr uint32_t kNotLockableNoticeTime = kSampleRate;
+		if (heldPadEdit == HeldPadEdit::AUTOMATING) {
+			if (instrumentClipView.noteLocks.takeNotLockableNotice()) {
+				display->displayNotification(deluge::l10n::get(deluge::l10n::String::STRING_FOR_NOTE_NOT_LOCKABLE),
+				                             std::nullopt);
+				not_lockable_notice_time = current_time;
+				last_param_kind = params::Kind::NONE; // So the next value is shown, whatever it is
+			}
+			uint32_t time_since_notice = current_time - not_lockable_notice_time;
+			if (time_since_notice < kNotLockableNoticeTime) {
+				hasPendingModEncoderValuePopup = true;
+				pendingPopupKind = kind;
+				pendingPopupParamID = paramID;
+				pendingPopupKnobPos = newKnobPos;
+				pendingPopupSource1 = source1;
+				pendingPopupSource2 = source2;
+				pendingPopupHeldPadEdit = heldPadEdit;
+				uiTimerManager.setTimerSamples(TimerName::MOD_ENCODER_POPUP_FLUSH,
+				                               kNotLockableNoticeTime - time_since_notice);
+				return;
+			}
+		}
 
 		// Check if notification popup is active and if the parameter info has changed
 		bool has_param_info_changed = true;
@@ -1217,7 +1298,7 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
 		if (display->hasPopupOfType(PopupType::NOTIFICATION)) {
 			has_param_info_changed =
 			    (kind != last_param_kind || paramID != last_param_id || current_display_value != last_display_value
-			     || source1 != last_source1 || source2 != last_source2);
+			     || source1 != last_source1 || source2 != last_source2 || heldPadEdit != last_held_pad_edit);
 
 			// Check if enough time has passed since the last actual display update so we
 			// can still perceive the changes and so we don't exceed the screen's refresh rate.
@@ -1264,6 +1345,7 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
 			last_display_value = current_display_value;
 			last_source1 = source1;
 			last_source2 = source2;
+			last_held_pad_edit = heldPadEdit;
 
 			// Update display ownership tracking
 			if (!current_param_owns_display) {
@@ -1288,6 +1370,7 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
 			pendingPopupKnobPos = newKnobPos;
 			pendingPopupSource1 = source1;
 			pendingPopupSource2 = source2;
+			pendingPopupHeldPadEdit = heldPadEdit;
 
 			uint32_t time_since_last_actual_display = current_time - last_actual_display_time;
 			uint32_t samples_until_flush = MIN_UPDATE_INTERVAL - time_since_last_actual_display;
@@ -1300,7 +1383,12 @@ void View::displayModEncoderValuePopup(params::Kind kind, int32_t paramID, int32
 		}
 	}
 	else {
-		display->displayPopup(parameter_value.c_str());
+		// 7SEG: a lock shows its value with the dot after its last digit lit
+		uint8_t dot = 255;
+		if (heldPadEdit == HeldPadEdit::NOTE_LOCK) {
+			dot = std::clamp<int32_t>(static_cast<int32_t>(parameter_value.size()), 1, kNumericDisplayLength) - 1;
+		}
+		display->displayPopup(parameter_value.c_str(), 3, false, dot);
 	}
 }
 
@@ -1312,7 +1400,7 @@ void View::flushPendingModEncoderValuePopup() {
 	}
 
 	displayModEncoderValuePopup(pendingPopupKind, pendingPopupParamID, pendingPopupKnobPos, pendingPopupSource1,
-	                            pendingPopupSource2);
+	                            pendingPopupSource2, pendingPopupHeldPadEdit);
 }
 
 // convert deluge internal knobPos range to same range as used by menu's.
@@ -1350,11 +1438,9 @@ void View::modEncoderButtonAction(uint8_t whichModEncoder, bool on) {
 
 	// If the learn button is pressed, user is trying to copy or paste, and the fact that we've ended up here means they
 	// can't
-	if (Buttons::isButtonPressed(deluge::hid::button::LEARN)) {
+	if (on && Buttons::isButtonPressed(deluge::hid::button::LEARN)) {
 		if (display->have7SEG()) {
-			if (on) {
-				display->displayPopup("CANT");
-			}
+			display->displayPopup("CANT");
 		}
 		return;
 	}
@@ -1433,7 +1519,10 @@ void View::setKnobIndicatorLevel(uint8_t whichModEncoder) {
 	bool isBipolar = false;
 
 	if (modelStackWithParam->autoParam) {
-		int32_t value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
+		int32_t value;
+		if (instrumentClipView.noteLocks.getHeldValue(modelStackWithParam, &value) == HeldNoteLock::NONE) {
+			value = modelStackWithParam->autoParam->getValuePossiblyAtPos(modPos, modelStackWithParam);
+		}
 		ParamCollection* paramCollection = modelStackWithParam->paramCollection;
 		params::Kind kind = paramCollection->getParamKind();
 		isBipolar = isParamBipolar(kind, modelStackWithParam->paramId);
@@ -1536,7 +1625,8 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
 				// view
 				if (!rootUIIsClipMinderScreen()) {
 					// are we pressing the same button that is currently selected
-					if (*activeModControllableModelStack.modControllable->getModKnobMode() == whichButton) {
+					// (A CV instrument has no mod knob modes, so its getModKnobMode() pointer is null)
+					if (getModKnobMode() == whichButton) {
 						// you just pressed the volume mod button and it was already selected previously
 						// toggle displaying VU Meter on / off
 						if (whichButton == 0) {
@@ -1551,7 +1641,9 @@ void View::modButtonAction(uint8_t whichButton, bool on) {
 
 				// change the button selection before calling mod button action so that mod button action
 				// knows the mod button parameter context
-				*activeModControllableModelStack.modControllable->getModKnobMode() = whichButton;
+				if (uint8_t* modKnobMode = activeModControllableModelStack.modControllable->getModKnobMode()) {
+					*modKnobMode = whichButton;
+				}
 
 				activeModControllableModelStack.modControllable->modButtonAction(
 				    whichButton, true, (ParamManagerForTimeline*)activeModControllableModelStack.paramManager);
@@ -1593,6 +1685,10 @@ void View::setModLedStates() {
 		// otherwise you're in an audio clip or automation view for an audio clip, in which case affect entire is always
 		// enabled
 		affectEntire = (uiContextType == UIType::INSTRUMENT_CLIP) ? ((InstrumentClip*)clip)->affectEntire : true;
+		// in automation view's velocity editor, affect entire shows whether the editor is folded to all note rows
+		if (rootUI == &automationView && automationView.inNoteEditor()) {
+			affectEntire = automationEditorLayoutNoteVelocity.fold.isFolded();
+		}
 	}
 	indicator_leds::setLedState(IndicatorLED::AFFECT_ENTIRE, affectEntire);
 
@@ -1710,25 +1806,29 @@ int32_t View::getModKnobMode() {
 	return modKnobMode;
 }
 
-void View::notifyParamAutomationOccurred(ParamManager* paramManager, bool updateModLevels) {
-	if (paramManager == activeModControllableModelStack.paramManager
-	    || (getCurrentUI() == &soundEditor && paramManager == soundEditor.currentParamManager)) {
+void View::startParamAutomationTimers() {
+	uint8_t notice = paramAutomationNotice_;
+	paramAutomationNotice_ = 0;
+	// A change for the sound editor's parameters only counts while the sound editor is showing.
+	if ((notice & kParamNoticeActive) == 0 && getCurrentUI() != &soundEditor) {
+		return;
+	}
+	bool update_mod_levels = (notice & kParamNoticeModLevels) != 0;
 
-		// If timer wasn't set yet, set it now
-		if (!uiTimerManager.isTimerSet(TimerName::DISPLAY_AUTOMATION)) {
-			pendingParamAutomationUpdatesModLevels = updateModLevels;
-			uiTimerManager.setTimer(TimerName::DISPLAY_AUTOMATION, 25);
-		}
+	// If timer wasn't set yet, set it now
+	if (!uiTimerManager.isTimerSet(TimerName::DISPLAY_AUTOMATION)) {
+		pendingParamAutomationUpdatesModLevels = update_mod_levels;
+		uiTimerManager.setTimer(TimerName::DISPLAY_AUTOMATION, 25);
+	}
 
-		else {
-			if (updateModLevels) {
-				pendingParamAutomationUpdatesModLevels = true;
-			}
+	else {
+		if (update_mod_levels) {
+			pendingParamAutomationUpdatesModLevels = true;
 		}
+	}
 
-		if (!uiTimerManager.isTimerSet(TimerName::SEND_MIDI_FEEDBACK_FOR_AUTOMATION)) {
-			uiTimerManager.setTimer(TimerName::SEND_MIDI_FEEDBACK_FOR_AUTOMATION, 25);
-		}
+	if (!uiTimerManager.isTimerSet(TimerName::SEND_MIDI_FEEDBACK_FOR_AUTOMATION)) {
+		uiTimerManager.setTimer(TimerName::SEND_MIDI_FEEDBACK_FOR_AUTOMATION, 25);
 	}
 }
 
@@ -1778,10 +1878,7 @@ bool View::potentiallyRenderVUMeter(RGB image[][kDisplayWidth + kSideBarWidth]) 
 	// or
 	// 2) we've pressed a clip while vu meter was active
 	// then let's continue to render VU meter
-	if (displayVUMeter
-	    && ((activeModControllableModelStack.modControllable
-	         && *activeModControllableModelStack.modControllable->getModKnobMode() == 0)
-	        || (isClipContext() && renderedVUMeter))) {
+	if (displayVUMeter && (getModKnobMode() == 0 || (isClipContext() && renderedVUMeter))) {
 		PadLEDs::renderingLock = true;
 
 		// get max Y display that would be rendered based on AudioEngine::approxRMSLevel
@@ -1816,6 +1913,7 @@ bool View::potentiallyRenderVUMeter(RGB image[][kDisplayWidth + kSideBarWidth]) 
 			// save the VU meter rendering status so that grid can be refreshed later if required
 			// (e.g. if you switch mod buttons or turn off affect entire)
 			renderedVUMeter = true;
+			vuMeterImageChanged = true;
 		}
 
 		PadLEDs::renderingLock = false;
@@ -1829,6 +1927,15 @@ bool View::potentiallyRenderVUMeter(RGB image[][kDisplayWidth + kSideBarWidth]) 
 
 	// return false so that the usual sidebar rendering can be drawn
 	return false;
+}
+
+/// For the views' graphicsRoutine(): render the VU meter into the sidebar if it's showing, and send the sidebar only
+/// if that changed it - most of the time the level hasn't moved a pad
+void View::potentiallyRenderAndSendVUMeter() {
+	if (potentiallyRenderVUMeter(PadLEDs::image) && vuMeterImageChanged) {
+		vuMeterImageChanged = false;
+		PadLEDs::sendOutSidebarColours();
+	}
 }
 
 // lookup table for the min value of each pad's value range used to display vu meter on the grid
@@ -2147,8 +2254,8 @@ oledDrawString:
 			}
 
 			if (clip) {
-				// "SECTION NN" is 10, "NN: " is 3 => 10 over current name is always enough.
-				DEF_STACK_STRING_BUF(info, clip->name.getLength() + 10);
+				// section + 1 can have 3 digits, so "Section NNN" is 11 and "NNN: " is 5, plus the terminator
+				DEF_STACK_STRING_BUF(info, clip->name.getLength() + 12);
 				if (clip->name.isEmpty()) {
 					info.append("Section ");
 					info.appendInt(clip->section + 1);
@@ -2990,6 +3097,8 @@ Clip* View::findNextClipForOutput(Output* output) {
 
 	return nullptr;
 }
+
+} // namespace deluge::gui
 
 /*
 char modelStackMemory[MODEL_STACK_MAX_SIZE];
