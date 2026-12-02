@@ -88,11 +88,23 @@ void ArrangerView::beginSectionPlacement(uint8_t section) {
 
 	sectionToPlace = section;
 	sectionPlacementStart = -1;
-	sectionPlacementLength = length;
+	sectionPassLength = length;
+	sectionPlacementLength =
+	    composition::defaultSectionLength(length, currentSong->sections[section].num_repetitions, kMaxSequenceLength);
 	currentSong->xZoomForReturnToSongView = currentSong->xZoom[NAVIGATION_CLIP];
 	currentSong->xScrollForReturnToSongView = currentSong->xScroll[NAVIGATION_CLIP];
 	changeRootUI(this);
 	showSectionPlacement();
+}
+
+std::optional<int32_t> ArrangerView::heldPadPlaybackPosition() const {
+	if (sectionToPlace >= 0 && sectionStartPad >= 0) {
+		return sectionPlacementStart;
+	}
+	if (isUIModeActive(UI_MODE_HOLDING_ARRANGEMENT_ROW)) {
+		return lastInteractedArrangementPos;
+	}
+	return std::nullopt;
 }
 
 void ArrangerView::showSectionPlacement(bool showLength) {
@@ -101,7 +113,7 @@ void ArrangerView::showSectionPlacement(bool showLength) {
 		display->cancelPopup();
 		renderUIsForOled();
 	}
-	else if (sectionPlacementStart < 0) {
+	else if (sectionPlacementStart < 0 && !showLength) {
 		display->displayPopup("TAP");
 	}
 	else {
@@ -117,24 +129,29 @@ void ArrangerView::renderSectionPlacementOLED(deluge::hid::display::oled_canvas:
 	auto line = [&](const char* text, int32_t row) {
 		canvas.drawStringCentredShrinkIfNecessary(text, top + row * 10, kTextSpacingX, kTextSpacingY);
 	};
+	const uint32_t bar = currentSong->getBarLength();
+	const uint32_t beat = bar / 4;
+	const uint32_t sixteenth = bar / 16;
+	const uint32_t length = sectionPlacementLength;
 	if (sectionPlacementStart < 0) {
-		line("Place section", 0);
-		line("Tap a column", 1);
-		return;
+		line("Tap a column", 0);
 	}
-	uint32_t bar = currentSong->getBarLength();
-	uint32_t beat = bar / 4;
-	uint32_t sixteenth = bar / 16;
-	uint32_t start = std::max<int32_t>(sectionPlacementStart, 0);
-	uint32_t length = sectionPlacementLength;
+	else {
+		const uint32_t start = sectionPlacementStart;
+		char title[40];
+		snprintf(title, sizeof(title), "Section %d  At %lu.%lu.%lu", sectionToPlace + 1,
+		         static_cast<unsigned long>(start / bar + 1), static_cast<unsigned long>((start % bar) / beat + 1),
+		         static_cast<unsigned long>((start % beat) / sixteenth + 1));
+		line(title, 0);
+	}
+	char passCount[16]{};
+	if (length % sectionPassLength == 0) {
+		snprintf(passCount, sizeof(passCount), "  x%lu", static_cast<unsigned long>(length / sectionPassLength));
+	}
 	char label[48];
-	snprintf(label, sizeof(label), "Section %d", sectionToPlace + 1);
-	line(label, 0);
-	snprintf(label, sizeof(label), "At %lu.%lu.%lu  Len %lu.%lu.%lu", static_cast<unsigned long>(start / bar + 1),
-	         static_cast<unsigned long>((start % bar) / beat + 1),
-	         static_cast<unsigned long>((start % beat) / sixteenth + 1), static_cast<unsigned long>(length / bar),
-	         static_cast<unsigned long>((length % bar) / beat),
-	         static_cast<unsigned long>((length % beat) / sixteenth));
+	snprintf(label, sizeof(label), "Len %lu.%lu.%lu%s", static_cast<unsigned long>(length / bar),
+	         static_cast<unsigned long>((length % bar) / beat), static_cast<unsigned long>((length % beat) / sixteenth),
+	         passCount);
 	line(label, 1);
 }
 

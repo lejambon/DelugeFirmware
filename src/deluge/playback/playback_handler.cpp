@@ -215,24 +215,13 @@ void PlaybackHandler::playButtonPressed(int32_t buttonPressLatency) {
 		    (accessibility && Buttons::isButtonPressed(deluge::hid::button::CROSS_SCREEN_EDIT))
 		    || (!accessibility && Buttons::isButtonPressed(deluge::hid::button::X_ENC));
 
-		bool isArrangementPadPressed = isArrangerView && isUIModeActive(UI_MODE_HOLDING_ARRANGEMENT_ROW);
-		// placeholders:
-		// isSongPadPressed = restart playhead in song view
-		// isClipPadPressed = restart playhead in clip view
+		const auto heldPadPosition = isArrangerView ? arrangerView.heldPadPlaybackPosition() : std::nullopt;
 
-		bool isSequencerPadPressed = isArrangementPadPressed; // add isSongPadPressed and isClipPadPressed here
-
-		// If holding restart shortcut down...
-		// or holding pad in arranger view (and eventually song and clip views)
-		if (isRestartShortcutPressed || isSequencerPadPressed) {
-			// If wanting to switch into arranger...
+		// A held pad or the restart shortcut can restart the arrangement or switch to it from Session.
+		if (isRestartShortcutPressed || heldPadPosition) {
 			if (currentPlaybackMode == &session && isArrangerView) {
-				if (isArrangementPadPressed) {
-					arrangementPosToStartAtOnSwitch = arrangerView.lastInteractedArrangementPos;
-				}
-				else {
-					arrangementPosToStartAtOnSwitch = currentSong->xScroll[NAVIGATION_ARRANGEMENT];
-				}
+				arrangementPosToStartAtOnSwitch =
+				    heldPadPosition.value_or(currentSong->xScroll[NAVIGATION_ARRANGEMENT]);
 				session.armForSwitchToArrangement();
 				if (display->haveOLED()) {
 					renderUIsForOled();
@@ -338,7 +327,7 @@ void PlaybackHandler::setupPlaybackUsingInternalClock(int32_t buttonPressLatency
 
 	// here we will figure out if we should start playback from the current screen or arrangement pad pressed
 	bool startFromCurrentScreen = false;
-	bool isArrangementPadPressed = false;
+	std::optional<int32_t> heldPadPosition;
 
 	// if we're restarting playback from beginning, do that
 	if (!restartingPlaybackAtBeginning) {
@@ -347,10 +336,12 @@ void PlaybackHandler::setupPlaybackUsingInternalClock(int32_t buttonPressLatency
 		                      || (rootUI == &automationView && automationView.onArrangerView);
 
 		// second priority - if we're holding pad in arranger, play from that pad
-		isArrangementPadPressed = isArrangerView && isUIModeActive(UI_MODE_HOLDING_ARRANGEMENT_ROW);
+		if (isArrangerView) {
+			heldPadPosition = arrangerView.heldPadPlaybackPosition();
+		}
 
 		// if not holding arranger pad, we'll check the scenarios for starting playback from current screen
-		if (!isArrangementPadPressed) {
+		if (!heldPadPosition) {
 			// if playback was already on and you pressed restart shortcut
 			if (restartingPlayback) {
 				startFromCurrentScreen = true;
@@ -398,8 +389,8 @@ void PlaybackHandler::setupPlaybackUsingInternalClock(int32_t buttonPressLatency
 		newPos = 0;
 	}
 	// second priority - if you're holding an arranger pad then restart from there
-	else if (isArrangementPadPressed) {
-		newPos = arrangerView.lastInteractedArrangementPos;
+	else if (heldPadPosition) {
+		newPos = *heldPadPosition;
 	}
 	// next is <> + play / cross screen + play, or recording into arranger - start from the current left edge scroll
 	// position this is good even for cross screen playback since the last cursor position isn't visible

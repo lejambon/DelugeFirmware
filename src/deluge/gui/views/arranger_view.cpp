@@ -32,6 +32,7 @@
 #include "gui/views/audio_clip_view.h"
 #include "gui/views/automation_view.h"
 #include "gui/views/instrument_clip_view.h"
+#include "gui/views/section_placement_timing.h"
 #include "gui/views/session_view.h"
 #include "gui/views/view.h"
 #include "gui/waveform/waveform_renderer.h"
@@ -204,12 +205,18 @@ ActionResult ArrangerView::buttonAction(deluge::hid::Button b, bool on, bool inC
 	}
 
 	if (sectionToPlace >= 0 && b != X_ENC && b != Y_ENC && b != SHIFT) {
+		if (b == PLAY && !Buttons::isButtonPressed(RECORD)) {
+			return ActionResult::NOT_DEALT_WITH;
+		}
 		if (on && (b == BACK || b == SELECT_ENC)) {
 			if (inCardRoutine || sdRoutineLock) {
 				return ActionResult::REMIND_ME_OUTSIDE_CARD_ROUTINE;
 			}
 			if (b == BACK) {
 				endSectionPlacement();
+			}
+			else if (Buttons::isShiftButtonPressed()) {
+				display->displayPopup(display->haveOLED() ? "Finish placing first" : "BUSY");
 			}
 			else {
 				commitSectionPlacement();
@@ -2560,9 +2567,16 @@ ActionResult ArrangerView::timerCallback() {
 
 void ArrangerView::selectEncoderAction(int8_t offset) {
 	if (sectionToPlace >= 0) {
-		int64_t zoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
-		int64_t duration = sectionPlacementLength + offset * zoom;
-		sectionPlacementLength = std::clamp<int64_t>(duration, 1, kMaxSequenceLength);
+		if (Buttons::isShiftButtonPressed()) {
+			Buttons::ignoreCurrentShiftForSticky();
+			int64_t zoom = currentSong->xZoom[NAVIGATION_ARRANGEMENT];
+			int64_t duration = sectionPlacementLength + offset * zoom;
+			sectionPlacementLength = std::clamp<int64_t>(duration, 1, kMaxSequenceLength);
+		}
+		else {
+			sectionPlacementLength =
+			    composition::stepSectionLength(sectionPlacementLength, sectionPassLength, offset, kMaxSequenceLength);
+		}
 		showSectionPlacement(true);
 		return;
 	}
