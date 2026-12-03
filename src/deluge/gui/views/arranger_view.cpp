@@ -217,7 +217,12 @@ ActionResult ArrangerView::buttonAction(deluge::hid::Button b, bool on, bool inC
 				endSectionPlacement();
 			}
 			else if (Buttons::isShiftButtonPressed()) {
-				display->displayPopup(display->haveOLED() ? "Finish placing first" : "BUSY");
+				if (Buttons::isShiftStuck()) {
+					display->displayPopup(display->haveOLED() ? "Tap Shift to unlatch" : "SHFT");
+				}
+				else {
+					display->displayPopup(display->haveOLED() ? "Finish placing first" : "BUSY");
+				}
 			}
 			else {
 				commitSectionPlacement();
@@ -3292,7 +3297,7 @@ void ArrangerView::graphicsRoutine() {
 
 	view.potentiallyRenderAndSendVUMeter();
 
-	if (display->haveOLED()) {
+	if (display->haveOLED() && !isSectionPlacementActive()) {
 		sessionView.displayPotentialTempoChange(this);
 	}
 

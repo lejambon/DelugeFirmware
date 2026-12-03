@@ -90,10 +90,13 @@ part keeps its pitch and adds it as an accidental if needed.
    across bars 5–8. **Back** cancels while previewing.
 4. To listen during a preview, use **Play** or **Horizontal + Play** as in
    stock Arranger. Hold the preview's start pad and press **Play** to start
-   or restart from that exact point. Playback uses the placements already
-   in the arrangement. Stop playback before clicking **Select** to commit
-   the preview. **Shift + click Select** leaves the preview open and shows
-   **Finish placing first**. Finish or cancel the preview before opening
+   or restart the existing arrangement from that exact point. With the
+   internal clock, playback stops when there are no placements left to play.
+   When adding a section at the end, use **Horizontal + Play** from an earlier
+   page to hear the lead-in. Stop playback before clicking **Select** to
+   commit the preview. **Shift + click Select** leaves it open and shows
+   **Finish placing first**. If Sticky Shift is latched, tap **Shift** to
+   unlatch it before committing. Finish or cancel the preview before opening
    Settings.
 
 ## 4. Change the second occurrence

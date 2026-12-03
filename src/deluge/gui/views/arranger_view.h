@@ -45,6 +45,7 @@ public:
 	bool opened() override;
 	void focusRegained() override;
 	void beginSectionPlacement(uint8_t section);
+	[[nodiscard]] bool isSectionPlacementActive() const { return sectionToPlace >= 0; }
 	[[nodiscard]] std::optional<int32_t> heldPadPlaybackPosition() const;
 	ActionResult padAction(int32_t x, int32_t y, int32_t velocity) override;
 	ActionResult handleEditPadAction(int32_t x, int32_t y, int32_t velocity);
