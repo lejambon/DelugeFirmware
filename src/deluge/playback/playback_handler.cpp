@@ -267,6 +267,9 @@ static const uint32_t recordButtonUIModes[] = {UI_MODE_HORIZONTAL_ZOOM, UI_MODE_
                                                UI_MODE_RECORD_COUNT_IN, UI_MODE_AUDITIONING, 0};
 
 void PlaybackHandler::recordButtonPressed() {
+	if (recording == RecordingMode::OFF && getRootUI() == &arrangerView && arrangerView.isSectionPlacementActive()) {
+		return;
+	}
 
 	if (isUIModeWithinRange(recordButtonUIModes)) {
 
@@ -2524,9 +2527,10 @@ void PlaybackHandler::displayTempoBPM(float tempoBPM) {
 	if (display->haveOLED()) {
 		UI* currentUI = getCurrentUI();
 		// if we're currently in song or arranger view, we'll render tempo on the display instead of a popup
-		// except: if you're in arranger view and hodling a pad, show popup for tempo at the pad's position
+		// Use a popup while holding an Arranger pad or previewing a section placement.
 		if ((currentUI == &sessionView
-		     || (currentUI == &arrangerView && currentUIMode != UI_MODE_HOLDING_ARRANGEMENT_ROW))
+		     || (currentUI == &arrangerView && currentUIMode != UI_MODE_HOLDING_ARRANGEMENT_ROW
+		         && !arrangerView.isSectionPlacementActive()))
 		    && !deluge::hid::display::OLED::isPermanentPopupPresent()) {
 			sessionView.lastDisplayedTempo = tempoBPM;
 			getTempoStringForOLED(tempoBPM, text);
@@ -3327,6 +3331,10 @@ int32_t PlaybackHandler::getArrangementRecordPosAtLastActionedSwungTick() {
 
 // Warning - this might get called during card routine!
 void PlaybackHandler::loopCommand(OverDubType overdubNature) {
+	if (getRootUI() == &arrangerView && arrangerView.isSectionPlacementActive()) {
+		return;
+	}
+
 	bool anyGotArmedToStop;
 	bool mustEndTempolessRecordingAfter = false;
 
