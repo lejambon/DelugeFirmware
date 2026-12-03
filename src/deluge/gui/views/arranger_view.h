@@ -20,6 +20,7 @@
 #include "definitions_cxx.hpp"
 #include "gui/colour/colour.h"
 #include "gui/views/timeline_view.h"
+#include <optional>
 
 class ClipInstance;
 class InstrumentClip;
@@ -44,6 +45,7 @@ public:
 	bool opened() override;
 	void focusRegained() override;
 	void beginSectionPlacement(uint8_t section);
+	[[nodiscard]] std::optional<int32_t> heldPadPlaybackPosition() const;
 	ActionResult padAction(int32_t x, int32_t y, int32_t velocity) override;
 	ActionResult handleEditPadAction(int32_t x, int32_t y, int32_t velocity);
 	ActionResult handleStatusPadAction(int32_t y, int32_t velocity, UI* ui);
@@ -144,6 +146,7 @@ private:
 	uint32_t ghostReturnCueTime = 0;
 	uint8_t ghostReturnCueLevel = 0;
 	int32_t sectionPlacementLength = 0;
+	int32_t sectionPassLength = 0;
 
 	void showSectionPlacement(bool showLength = false);
 	void renderSectionPlacementOLED(deluge::hid::display::oled_canvas::Canvas& canvas);

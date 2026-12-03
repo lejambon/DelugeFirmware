@@ -77,14 +77,24 @@ part keeps its pitch and adds it as an accidental if needed.
    section pad to finish the reorder before holding it again for placement.
 2. Pan with **Horizontal** until bar 1 is visible. Tap its column to
    preview the three parts in teal. Click **Select** to place them across
-   bars 1–4. Bass repeats once per bar. If you want a different length,
-   hold the start pad and tap the last column on the same row, or turn
-   **Select** to adjust by one column.
+   bars 1–4 with the default Session repeat setting. Bass repeats once per
+   bar. A finite Session repeat count sets the starting number of passes.
+   Each pass is the length of the longest clip. Turn **Select** to step
+   between whole passes, or hold **Shift** and turn **Select** to trim by
+   one column at the current zoom. You can also hold the start pad and tap
+   the last column on the same row. The display shows the adjusted length
+   even before you tap a start column.
 
 3. Press **Song** to return to Session and bring in the same section
    again. Tap bar 5 and click **Select** to place all three clips
    across bars 5–8. **Back** cancels while previewing.
-4. Play the arrangement from bar 1 to hear how the parts fit together.
+4. To listen during a preview, use **Play** or **Horizontal + Play** as in
+   stock Arranger. Hold the preview's start pad and press **Play** to start
+   or restart from that exact point. Playback uses the placements already
+   in the arrangement. Stop playback before clicking **Select** to commit
+   the preview. **Shift + click Select** leaves the preview open and shows
+   **Finish placing first**. Finish or cancel the preview before opening
+   Settings.
 
 ## 4. Change the second occurrence
 
